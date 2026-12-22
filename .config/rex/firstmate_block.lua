@@ -241,6 +241,7 @@ local function load_fleet_and_needs()
             block_id = tostring(e.block_id or ""),
             url = tostring(e.url or ""),
             options = (type(e.options) == "table" and #e.options > 0) and e.options or nil,
+            images = (type(e.images) == "table" and #e.images > 0) and e.images or nil,
           })
         end
       end
@@ -799,6 +800,69 @@ local function open_url(url)
   return run_capture({ REX_OPEN_BIN, url })
 end
 
+local function open_visuals(it)
+  if not it or type(it.images) ~= "table" or #it.images == 0 then return nil, "no visuals" end
+  local spec = rex.json.encode({
+    id = tostring(it.id or "visual"),
+    title = tostring(it.id or "Visuals"),
+    summary = tostring(it.summary or ""),
+    url = tostring(it.url or ""),
+    images = it.images,
+  })
+  local py = [[
+import base64, html, json, os, pathlib, re, sys
+spec = json.loads(sys.argv[1])
+safe_id = re.sub(r'[^a-zA-Z0-9._-]+', '-', spec.get('id', 'visual'))
+out = pathlib.Path('/tmp') / f'firstmate-visual-{safe_id}.html'
+cards = []
+for i, item in enumerate(spec.get('images', []), 1):
+    if isinstance(item, dict):
+        label = str(item.get('label') or f'Image {i}')
+        path = str(item.get('path') or '')
+    else:
+        path = str(item)
+        label = pathlib.Path(path).name
+    p = pathlib.Path(os.path.expanduser(path))
+    if not p.is_file():
+        cards.append(f'<div class="card"><div class="cap">{html.escape(label)}</div><div class="miss">Missing: {html.escape(path)}</div></div>')
+        continue
+    ext = p.suffix.lower().lstrip('.') or 'png'
+    mime = 'image/jpeg' if ext in ('jpg', 'jpeg') else f'image/{ext}'
+    b64 = base64.b64encode(p.read_bytes()).decode('ascii')
+    cards.append(f'<figure class="card"><figcaption class="cap">{html.escape(label)}</figcaption><img src="data:{mime};base64,{b64}" onclick="zoom(this)"/></figure>')
+link = spec.get('url', '')
+link_html = f'<a class="lnk" href="{html.escape(link)}" target="_blank">{html.escape(link)}</a>' if link else ''
+doc = f"""<!doctype html><html><head><meta charset="utf-8"><title>{html.escape(spec.get('title','Visuals'))}</title>
+<style>
+:root {{ color-scheme: dark; }}
+body {{ margin: 0; padding: 24px; background: #0f1419; color: #e6edf3; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
+header {{ max-width: 1400px; margin: 0 auto 20px; border-bottom: 1px solid #26303d; padding-bottom: 12px; }}
+h1 {{ margin: 0 0 6px; font-size: 18px; }}
+.sum {{ color: #9fb0c3; margin: 0 0 6px; }}
+.lnk {{ color: #58a6ff; font-size: 12px; text-decoration: none; }}
+.grid {{ max-width: 1400px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }}
+.card {{ margin: 0; background: #161d26; border: 1px solid #26303d; border-radius: 12px; padding: 12px; }}
+.cap {{ font-weight: 600; font-size: 13px; margin-bottom: 10px; color: #d2dce6; }}
+.card img {{ width: 100%; height: auto; border-radius: 8px; display: block; cursor: zoom-in; background: #0b0f14; }}
+.miss {{ color: #f85149; font-size: 12px; padding: 12px 0; }}
+#lb {{ position: fixed; inset: 0; background: rgba(0,0,0,.88); display: none; align-items: center; justify-content: center; padding: 24px; cursor: zoom-out; z-index: 99; }}
+#lb img {{ max-width: 95vw; max-height: 95vh; border-radius: 8px; box-shadow: 0 12px 40px rgba(0,0,0,.6); }}
+</style></head><body>
+<header><h1>{html.escape(spec.get('title','Visuals'))}</h1><p class="sum">{html.escape(spec.get('summary',''))}</p>{link_html}</header>
+<main class="grid">{''.join(cards)}</main>
+<div id="lb" onclick="this.style.display='none'"><img id="lbimg"/></div>
+<script>function zoom(el){{var lb=document.getElementById('lb');document.getElementById('lbimg').src=el.src;lb.style.display='flex';}}document.addEventListener('keydown',function(e){{if(e.key==='Escape')document.getElementById('lb').style.display='none';}});</script>
+</body></html>"""
+out.write_text(doc, encoding='utf-8')
+print(str(out))
+]]
+  local html_path, err = run_capture({ "python3", "-c", py, spec })
+  if err or not html_path then return nil, err or "gallery build failed" end
+  html_path = trim(html_path)
+  if html_path == "" then return nil, "empty gallery path" end
+  return run_capture({ REX_OPEN_BIN, html_path })
+end
+
 bt.keys["enter"] = function(blk)
   local items = active_items(blk)
   local it = items[blk.state.cursor or 1]
@@ -963,6 +1027,12 @@ local modal = rex.block_type{
         frame:print(w - 1, y, S_TEXT(" "), S_BORDER_WRN("│"))
         y = y + 1
       end
+      local imgs = (type(it.images) == "table" and #it.images > 0) and it.images or nil
+      if imgs and y < h - 3 then
+        frame:print(4, y, S_MUTED("Visuals: "), S_GREEN(tostring(#imgs) .. " screenshot(s) — press [v] to view side-by-side"))
+        frame:print(w - 1, y, S_TEXT(" "), S_BORDER_WRN("│"))
+        y = y + 1
+      end
 
       -- Options list (word-wrapped with selection highlight)
       local opts = (type(it.options) == "table" and #it.options > 0) and it.options or nil
@@ -1007,9 +1077,15 @@ local modal = rex.block_type{
     -- Bottom hint bar
     local fy = h
     local opts = (it and type(it.options) == "table" and #it.options > 0) and it.options or nil
+    local has_imgs = (it and type(it.images) == "table" and #it.images > 0)
     local hints = opts
-      and { { "1-" .. tostring(#opts), "pick" }, { "j/k+Enter", "select" }, { "o", "open link" }, { "f", "chat" }, { "x", "dismiss" }, { "Esc", "close" } }
-      or { { "a", "approve" }, { "o", "open link" }, { "f", "chat" }, { "x", "dismiss" }, { "Esc", "close" } }
+      and { { "1-" .. tostring(#opts), "pick" }, { "j/k+Enter", "select" } }
+      or { { "a", "approve" } }
+    if has_imgs then table.insert(hints, { "v", "visuals" }) end
+    table.insert(hints, { "o", "open link" })
+    table.insert(hints, { "f", "chat" })
+    table.insert(hints, { "x", "dismiss" })
+    table.insert(hints, { "Esc", "close" })
     local fx = 2
     for _, hpair in ipairs(hints) do
       local k_txt = " " .. hpair[1] .. " "
@@ -1087,6 +1163,10 @@ end
 modal.keys["o"] = function(blk)
   local it = blk.cache.item
   if it and it.url and it.url ~= "" then open_url(it.url) end
+end
+modal.keys["v"] = function(blk)
+  local it = blk.cache.item
+  if it and type(it.images) == "table" and #it.images > 0 then open_visuals(it) end
 end
 modal.keys["c"] = function(blk)
   local it = blk.cache.item
@@ -1344,7 +1424,15 @@ local b_needs = rex.block_type{
         frame:print(w - 1, ry, st_t(" "), b_st("│"))
       end
     end
-    draw_footer(frame, w, h, blk.cache.msg, { { "Enter", "modal" }, { "a", "ok" }, { "x", "dismiss" }, { "o", "link" } })
+    local sel_item = items[blk.state.cursor or 1]
+    local n_hints = { { "Enter", "modal" } }
+    if sel_item and type(sel_item.images) == "table" and #sel_item.images > 0 then
+      table.insert(n_hints, { "v", "visuals" })
+    end
+    table.insert(n_hints, { "a", "ok" })
+    table.insert(n_hints, { "x", "dismiss" })
+    table.insert(n_hints, { "o", "link" })
+    draw_footer(frame, w, h, blk.cache.msg, n_hints)
   end,
 }
 b_needs.keys["j"] = function(blk) local n = #(blk.cache.needs or {}); if n > 0 then blk.state.cursor = math.min(n, (blk.state.cursor or 1) + 1); blk:redraw() end end
@@ -1382,6 +1470,13 @@ end
 b_needs.keys["o"] = function(blk)
   local it = (blk.cache.needs or {})[blk.state.cursor or 1]
   if it and it.url and it.url ~= "" then open_url(it.url) end
+end
+b_needs.keys["v"] = function(blk)
+  local it = (blk.cache.needs or {})[blk.state.cursor or 1]
+  if it and type(it.images) == "table" and #it.images > 0 then
+    local _, err = open_visuals(it)
+    set_msg(blk, err and ("Visuals failed: " .. tostring(err)) or ("Opened " .. tostring(#it.images) .. " visual(s)"))
+  end
 end
 b_needs.keys["f"] = function(blk)
   local it = (blk.cache.needs or {})[blk.state.cursor or 1]
