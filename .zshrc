@@ -8,7 +8,6 @@ source ~/.env.zsh
 
 export LESS=FRX
 export EXPO_USE_FAST_RESOLVER=1
-export STARSHIP_CONFIG=~/.config/starship.toml
 export ANDROID_HOME=$HOME/Library/Android/sdk
 
 # ── PATH ─────────────────────────────────────────────────────────────────────
@@ -36,10 +35,6 @@ if [ -f '/Users/ericchu/google-cloud-sdk/completion.zsh.inc' ]; then . '/Users/e
 
 # Completions (gwtr's completion below needs this).
 autoload -Uz compinit && compinit -C
-
-# ── Prompt ───────────────────────────────────────────────────────────────────
-
-eval "$(starship init zsh)"
 
 # ── Aliases ──────────────────────────────────────────────────────────────────
 
