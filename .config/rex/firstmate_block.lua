@@ -182,18 +182,8 @@ local function load_fleet_and_needs()
 
   local needs = {}
   local seen_needs = {}
-  for _, r in ipairs(fleet) do
-    if r.kind == "worker" and (r.state == "decision" or r.state == "blocked") then
-      seen_needs[r.id] = true
-      table.insert(needs, {
-        kind = string.upper(r.state),
-        id = r.id,
-        summary = (r.status ~= "" and r.status) or "Waiting for decision",
-        block_id = r.block_id or "",
-        url = r.pr or "",
-      })
-    end
-  end
+  -- Needs You shows only user-facing items (backlog holds + state/.deck-needs.json),
+  -- never raw internal worker-to-supervisor needs-decision/ask-user status lines.
 
   local backlog = read_file(DATA_DIR .. "/backlog.md")
   if backlog then
@@ -1419,7 +1409,7 @@ local b_quota = rex.block_type{
     end
     blk.cache.refresh = refresh
     blk:after(0.1, refresh)
-    blk:every(60, refresh)
+    blk:every(300, refresh)
   end,
 
   draw = function(blk, frame)
