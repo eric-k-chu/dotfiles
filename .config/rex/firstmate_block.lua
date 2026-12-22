@@ -864,8 +864,34 @@ def up():
     except OSError:
         return False
 if not up():
+    srv = r'''
+import http.server, os, re, subprocess, sys, time
+port, vdir, rex_bin = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+os.chdir(vdir)
+last_hit = [time.monotonic()]
+class H(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        last_hit[0] = time.monotonic()
+        super().do_GET()
+    def log_message(self, *args):
+        pass
+httpd = http.server.ThreadingHTTPServer(('127.0.0.1', port), H)
+httpd.timeout = 5
+while time.monotonic() - last_hit[0] < 300:
+    httpd.handle_request()
+httpd.server_close()
+try:
+    out = subprocess.check_output([rex_bin, 'forward', 'ls'], text=True, stderr=subprocess.DEVNULL)
+    for line in out.splitlines():
+        if f'127.0.0.1:{port}' in line:
+            parts = line.split()
+            if len(parts) >= 2:
+                subprocess.run([rex_bin, 'forward', 'close', parts[1]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+except Exception:
+    pass
+'''
     subprocess.Popen(
-        [sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1', '--directory', str(vdir)],
+        [sys.executable, '-c', srv, str(port), str(vdir), sys.argv[2]],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True, close_fds=True,
     )
@@ -875,7 +901,7 @@ if not up():
         time.sleep(0.05)
 print(f'http://127.0.0.1:{port}/{out.name}')
 ]]
-  local gallery_url, err = run_capture({ "python3", "-c", py, spec })
+  local gallery_url, err = run_capture({ "python3", "-c", py, spec, REX_BIN })
   if err or not gallery_url then return nil, err or "gallery build failed" end
   gallery_url = trim(gallery_url)
   if gallery_url == "" then return nil, "empty gallery url" end
