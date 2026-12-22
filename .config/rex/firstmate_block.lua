@@ -94,10 +94,13 @@ local function title_case(s)
 end
 
 local function disk_free_gb()
-  local out = run_capture({ "df", "-BG", "--output=avail", FM_HOME })
+  local out = run_capture({ "df", "-Pk", FM_HOME })
   if not out then return 0 end
-  local n = out:match("\n%s*(%d+)G")
-  return tonumber(n) or 0
+  local line = out:match("\n([^\n]+)")
+  if not line then return 0 end
+  local avail_kb = line:match("^%S+%s+%d+%s+%d+%s+(%d+)")
+  if not avail_kb then return 0 end
+  return math.floor((tonumber(avail_kb) or 0) / (1024 * 1024) + 0.5)
 end
 
 local function parse_meta(path)
