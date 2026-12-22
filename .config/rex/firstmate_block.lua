@@ -810,10 +810,12 @@ local function open_visuals(it)
     images = it.images,
   })
   local py = [[
-import base64, html, json, os, pathlib, re, sys
+import base64, html, json, os, pathlib, re, socket, subprocess, sys, time
 spec = json.loads(sys.argv[1])
 safe_id = re.sub(r'[^a-zA-Z0-9._-]+', '-', spec.get('id', 'visual'))
-out = pathlib.Path('/tmp') / f'firstmate-visual-{safe_id}.html'
+vdir = pathlib.Path('/tmp/firstmate-visuals')
+vdir.mkdir(parents=True, exist_ok=True)
+out = vdir / f'firstmate-visual-{safe_id}.html'
 cards = []
 for i, item in enumerate(spec.get('images', []), 1):
     if isinstance(item, dict):
@@ -854,13 +856,30 @@ h1 {{ margin: 0 0 6px; font-size: 18px; }}
 <script>function zoom(el){{var lb=document.getElementById('lb');document.getElementById('lbimg').src=el.src;lb.style.display='flex';}}document.addEventListener('keydown',function(e){{if(e.key==='Escape')document.getElementById('lb').style.display='none';}});</script>
 </body></html>"""
 out.write_text(doc, encoding='utf-8')
-print(str(out))
+port = 19471
+def up():
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=0.2):
+            return True
+    except OSError:
+        return False
+if not up():
+    subprocess.Popen(
+        [sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1', '--directory', str(vdir)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True, close_fds=True,
+    )
+    for _ in range(20):
+        if up():
+            break
+        time.sleep(0.05)
+print(f'http://127.0.0.1:{port}/{out.name}')
 ]]
-  local html_path, err = run_capture({ "python3", "-c", py, spec })
-  if err or not html_path then return nil, err or "gallery build failed" end
-  html_path = trim(html_path)
-  if html_path == "" then return nil, "empty gallery path" end
-  return run_capture({ REX_OPEN_BIN, html_path })
+  local gallery_url, err = run_capture({ "python3", "-c", py, spec })
+  if err or not gallery_url then return nil, err or "gallery build failed" end
+  gallery_url = trim(gallery_url)
+  if gallery_url == "" then return nil, "empty gallery url" end
+  return run_capture({ REX_OPEN_BIN, gallery_url })
 end
 
 bt.keys["enter"] = function(blk)
