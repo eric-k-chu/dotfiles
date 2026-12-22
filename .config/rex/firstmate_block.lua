@@ -38,7 +38,16 @@ local function find_bin(candidates, fallback)
   return fallback
 end
 
-local REX_BIN = find_bin({ "/usr/bin/rex", "/opt/homebrew/bin/rex", "/usr/local/bin/rex" }, "rex")
+local REX_BIN_DIR = env_or("REX_BIN_DIR", "")
+local REX_BIN = find_bin({
+  REX_BIN_DIR ~= "" and (REX_BIN_DIR .. "/rex") or "",
+  HOME .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
+  HOME .. "/.local/bin/rex",
+  "/Applications/Rex.app/Contents/MacOS/rex",
+  "/usr/bin/rex",
+  "/opt/homebrew/bin/rex",
+  "/usr/local/bin/rex",
+}, "rex")
 local REX_OPEN_BIN = find_bin({ "/usr/bin/rex-open", "/opt/homebrew/bin/rex-open", "/usr/local/bin/rex-open" }, IS_LINUX and "xdg-open" or "open")
 
 -- Palette
