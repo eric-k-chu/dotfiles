@@ -809,7 +809,7 @@ local function open_visuals(it)
     url = tostring(it.url or ""),
     images = it.images,
   })
-  local py = [[
+  local py = [==[
 import base64, html, json, os, pathlib, re, socket, subprocess, sys, time
 spec = json.loads(sys.argv[1])
 safe_id = re.sub(r'[^a-zA-Z0-9._-]+', '-', spec.get('id', 'visual'))
@@ -900,7 +900,7 @@ except Exception:
             break
         time.sleep(0.05)
 print(f'http://127.0.0.1:{port}/{out.name}')
-]]
+]==]
   local gallery_url, err = run_capture({ "python3", "-c", py, spec, REX_BIN })
   if err or not gallery_url then return nil, err or "gallery build failed" end
   gallery_url = trim(gallery_url)
