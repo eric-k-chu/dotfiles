@@ -902,9 +902,9 @@ bt.keys["enter"] = function(blk)
   if not it then return end
   if blk.state.tab == 1 then
     local _, err = run_capture({
-      "/bin/sh", "-c",
-      '"$1" do -b "$2" firstmate_respond "item_id=$3" >/dev/null 2>&1 &',
-      "_", REX_BIN, tostring(blk.id), tostring(it.id),
+      "python3", "-c",
+      "import subprocess,sys; subprocess.Popen(sys.argv[1:], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)",
+      REX_BIN, "do", "-b", tostring(blk.id), "firstmate_respond", "item_id=" .. tostring(it.id),
     })
     if err then set_msg(blk, "Picker error: " .. tostring(err)) end
   elseif it.block_id and it.block_id ~= "" then
@@ -1522,9 +1522,9 @@ b_needs.keys["enter"] = function(blk)
   local it = (blk.cache.needs or {})[blk.state.cursor or 1]
   if not it then return end
   local _, err = run_capture({
-    "/bin/sh", "-c",
-    '"$1" do -b "$2" firstmate_respond "item_id=$3" >/dev/null 2>&1 &',
-    "_", REX_BIN, tostring(blk.id), tostring(it.id),
+    "python3", "-c",
+    "import subprocess,sys; subprocess.Popen(sys.argv[1:], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)",
+    REX_BIN, "do", "-b", tostring(blk.id), "firstmate_respond", "item_id=" .. tostring(it.id),
   })
   if err then set_msg(blk, "Picker error: " .. tostring(err)) end
 end
