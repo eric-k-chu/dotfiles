@@ -902,11 +902,11 @@ bt.keys["enter"] = function(blk)
   if not it then return end
   if blk.state.tab == 1 then
     local _, err = run_capture({
-      "python3", "-c",
-      "import subprocess,sys; subprocess.Popen(sys.argv[1:], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)",
-      REX_BIN, "do", "-b", tostring(blk.id), "firstmate_respond", "item_id=" .. tostring(it.id),
+      REX_BIN, "do", "-b", tostring(blk.id), "firstmate_decision",
+      "item_id=" .. tostring(it.id),
+      "chat_block=" .. tostring(blk.cache.chat_block or ""),
     })
-    if err then set_msg(blk, "Picker error: " .. tostring(err)) end
+    if err then set_msg(blk, "Modal error: " .. tostring(err)) end
   elseif it.block_id and it.block_id ~= "" then
     run_capture({ REX_BIN, "block", "focus", it.block_id })
     set_msg(blk, "Focused " .. it.id)
@@ -1522,11 +1522,11 @@ b_needs.keys["enter"] = function(blk)
   local it = (blk.cache.needs or {})[blk.state.cursor or 1]
   if not it then return end
   local _, err = run_capture({
-    "python3", "-c",
-    "import subprocess,sys; subprocess.Popen(sys.argv[1:], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)",
-    REX_BIN, "do", "-b", tostring(blk.id), "firstmate_respond", "item_id=" .. tostring(it.id),
+    REX_BIN, "do", "-b", tostring(blk.id), "firstmate_decision",
+    "item_id=" .. tostring(it.id),
+    "chat_block=" .. tostring(blk.cache.chat_block or ""),
   })
-  if err then set_msg(blk, "Picker error: " .. tostring(err)) end
+  if err then set_msg(blk, "Modal error: " .. tostring(err)) end
 end
 b_needs.keys["a"] = function(blk)
   local it = (blk.cache.needs or {})[blk.state.cursor or 1]
