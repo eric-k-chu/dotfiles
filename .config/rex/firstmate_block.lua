@@ -38,16 +38,7 @@ local function find_bin(candidates, fallback)
   return fallback
 end
 
-local REX_BIN_DIR = env_or("REX_BIN_DIR", "")
-local REX_BIN = find_bin({
-  REX_BIN_DIR ~= "" and (REX_BIN_DIR .. "/rex") or "",
-  HOME .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
-  HOME .. "/.local/bin/rex",
-  "/Applications/Rex.app/Contents/MacOS/rex",
-  "/usr/bin/rex",
-  "/opt/homebrew/bin/rex",
-  "/usr/local/bin/rex",
-}, "rex")
+local REX_BIN = find_bin({ "/usr/bin/rex", "/opt/homebrew/bin/rex", "/usr/local/bin/rex" }, "rex")
 local REX_OPEN_BIN = find_bin({ "/usr/bin/rex-open", "/opt/homebrew/bin/rex-open", "/usr/local/bin/rex-open" }, IS_LINUX and "xdg-open" or "open")
 
 -- Palette
@@ -103,13 +94,10 @@ local function title_case(s)
 end
 
 local function disk_free_gb()
-  local out = run_capture({ "df", "-Pk", FM_HOME })
+  local out = run_capture({ "df", "-BG", "--output=avail", FM_HOME })
   if not out then return 0 end
-  local line = out:match("\n([^\n]+)")
-  if not line then return 0 end
-  local avail_kb = line:match("^%S+%s+%d+%s+%d+%s+(%d+)")
-  if not avail_kb then return 0 end
-  return math.floor((tonumber(avail_kb) or 0) / (1024 * 1024) + 0.5)
+  local n = out:match("\n%s*(%d+)G")
+  return tonumber(n) or 0
 end
 
 local function parse_meta(path)
@@ -182,8 +170,8 @@ local function load_fleet_and_needs()
 
   local needs = {}
   local seen_needs = {}
-  -- Needs You shows only user-facing items (backlog holds + state/.deck-needs.json),
-  -- never raw internal worker-to-supervisor needs-decision/ask-user status lines.
+  -- Needs You shows only captain-facing items (backlog captain holds + state/.deck-needs.json),
+  -- never raw internal worker-to-Firstmate needs-decision/ask-user status lines.
 
   local backlog = read_file(DATA_DIR .. "/backlog.md")
   if backlog then
@@ -1302,13 +1290,58 @@ local b_fleet = rex.block_type{
         frame:print(w - 1, ry, st_t(" "), S_BORDER_ACT("│"))
       end
     end
-    draw_footer(frame, w, h, blk.cache.msg, { { "j/k", "move" }, { "r", "refresh" } })
+    draw_footer(frame, w, h, blk.cache.msg, { { "j/k", "move" }, { "Enter", "linear" }, { "r", "refresh" } })
   end,
 }
+local function linear_url_for(tid, text)
+  local function clean_url(u)
+    return (u:gsub("[%)%.,%]`'\"]+$", ""))
+  end
+  if text and text ~= "" then
+    local direct = text:match("(https://linear%.app/%S+)")
+    if direct then return clean_url(direct) end
+  end
+  if tid and tid ~= "" then
+    for _, fname in ipairs({ "brief.md", "launch-brief.md" }) do
+      local body = read_file(DATA_DIR .. "/" .. tid .. "/" .. fname)
+      if body then
+        local u = body:match("(https://linear%.app/%S+)")
+        if u then return clean_url(u) end
+      end
+    end
+    local pfx, num = tid:match("^(%a+)%-(%d+)")
+    if pfx and num then
+      return "https://linear.app/terros/issue/" .. string.upper(pfx) .. "-" .. num
+    end
+  end
+  if text and text ~= "" then
+    local key = text:match("(%u+%-%d+)")
+    if key then
+      return "https://linear.app/terros/issue/" .. key
+    end
+  end
+  return nil
+end
+
 b_fleet.keys["j"] = function(blk) local n = #(blk.cache.fleet or {}); if n > 0 then blk.state.cursor = math.min(n, (blk.state.cursor or 1) + 1); blk:redraw() end end
 b_fleet.keys["down"] = b_fleet.keys["j"]
 b_fleet.keys["k"] = function(blk) local n = #(blk.cache.fleet or {}); if n > 0 then blk.state.cursor = math.max(1, (blk.state.cursor or 1) - 1); blk:redraw() end end
 b_fleet.keys["up"] = b_fleet.keys["k"]
+b_fleet.keys["enter"] = function(blk)
+  local items = blk.cache.fleet or {}
+  local it = items[blk.state.cursor or 1]
+  if not it then return end
+  local url = linear_url_for(it.id, it.status)
+  if url and url ~= "" then
+    local _, err = open_url(url)
+    blk.cache.msg = err and ("Open failed: " .. tostring(err)) or ("Opened " .. (url:match("issue/([^/%?]+)") or url))
+  else
+    blk.cache.msg = "No Linear link for " .. tostring(it.id)
+  end
+  blk.cache.msg_until = rex.time.monotonic() + 3
+  blk:redraw()
+end
+b_fleet.keys["o"] = b_fleet.keys["enter"]
 b_fleet.keys["r"] = function(blk) if blk.cache.refresh then blk.cache.refresh() end end
 b_fleet.keys["q"] = function(blk) blk:close() end
 
