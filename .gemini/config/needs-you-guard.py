@@ -96,23 +96,34 @@ def deck_needs_fresh_and_nonempty(needs_path: str, max_age_sec: float = 90.0) ->
 
 
 def classify_with_jev(text: str, api_key: str, model: str) -> bool:
-    prompt = (
-        "You are a strict binary classifier for an AI assistant's chat message.\n"
-        "Reply ONLY 'YES' or 'NO'.\n"
-        "Reply YES if the message is asking the user to make a decision, give approval, "
-        "choose among options, visually verify something, confirm a draft, or perform a physical action.\n"
-        "Reply NO if the message is only a status update, confirmation, rhetorical question, "
-        "or already answered/resolved.\n\n"
-        f"Assistant message:\n{text[:2500]}"
-    )
     payload = {
         "model": model,
-        "temperature": 0,
-        "max_tokens": 8,
-        "messages": [{"role": "user", "content": prompt}],
+        "state": {"assistant_message": text[:2500]},
+        "questions": {
+            "needs_you": {
+                "type": "choice",
+                "instructions": (
+                    "Read `assistant_message`. Choose `needs_user_action` if the assistant is asking "
+                    "the user to make a decision, give approval, choose among options, visually verify "
+                    "a UI/PR, confirm a draft, or perform a physical action. Choose `no_action_needed` "
+                    "if the message is purely a status update, confirmation, rhetorical remark, or "
+                    "already resolved."
+                ),
+                "criteria": {
+                    "needs_user_action": (
+                        "The assistant is asking the user for a decision, approval, choice, visual "
+                        "verification, confirmation, or physical action."
+                    ),
+                    "no_action_needed": (
+                        "The message is only informational, a status update, a confirmation, or "
+                        "does not require the user to choose or approve anything."
+                    ),
+                },
+            }
+        },
     }
     req = urllib.request.Request(
-        "https://openrouter.ai/api/v1/chat/completions",
+        "https://openrouter.ai/api/alpha/decisions",
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
@@ -120,16 +131,14 @@ def classify_with_jev(text: str, api_key: str, model: str) -> bool:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=5) as resp:
+    with urllib.request.urlopen(req, timeout=6) as resp:
         body = json.loads(resp.read().decode("utf-8"))
-    choice = (
-        body.get("choices", [{}])[0]
-        .get("message", {})
-        .get("content", "")
-        .strip()
-        .upper()
-    )
-    return choice.startswith("YES")
+    answers = body.get("answers") or body.get("decisions") or body
+    q = answers.get("needs_you") if isinstance(answers, dict) else None
+    if isinstance(q, dict):
+        val = q.get("value") or q.get("choice") or ""
+        return str(val) == "needs_user_action"
+    return str(q) == "needs_user_action"
 
 
 def main() -> None:
