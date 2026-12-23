@@ -289,12 +289,15 @@ local function fm_remove_need(needs_path, id)
   return true
 end
 
--- Firstmate: Respond to Needs You (command palette / alt+cmd+n)
+-- Firstmate: Respond to Needs You (command palette / alt+cmd+n / Enter in Needs You block)
 rex.action{
   name        = "firstmate_respond",
   title       = "Firstmate: Respond to Needs You…",
   description = "Pick an open Needs You card and answer it from the Rex command palette",
   keywords    = "firstmate needs you respond approve decision visual",
+  args = {
+    item_id = "string",
+  },
   run = function(ctx, args)
     local p = fm_paths()
     local raw = fm_read_file(p.needs)
@@ -315,26 +318,35 @@ rex.action{
       return { sent = msg }
     end
 
-    local card = cards[1]
-    if #cards > 1 then
-      local items = {}
+    local card = nil
+    local want_id = args and args.item_id and tostring(args.item_id) or ""
+    if want_id ~= "" then
       for _, c in ipairs(cards) do
-        items[#items + 1] = {
-          id       = tostring(c.id or "item"),
-          title    = tostring(c.summary or c.id or "Decision"),
-          subtitle = tostring(c.id or ""),
-          detail   = tostring(c.kind or "decision"),
-          icon     = "star",
-        }
+        if tostring(c.id or "item") == want_id then card = c; break end
       end
-      local picked = rex.ui.pick{
-        title       = "Firstmate: Needs You",
-        placeholder = "Filter open items…",
-        items       = items,
-      }
-      if picked == nil then return end
-      for _, c in ipairs(cards) do
-        if tostring(c.id or "item") == picked then card = c; break end
+    end
+    if not card then
+      card = cards[1]
+      if #cards > 1 then
+        local items = {}
+        for _, c in ipairs(cards) do
+          items[#items + 1] = {
+            id       = tostring(c.id or "item"),
+            title    = tostring(c.summary or c.id or "Decision"),
+            subtitle = tostring(c.id or ""),
+            detail   = tostring(c.kind or "decision"),
+            icon     = "star",
+          }
+        end
+        local picked = rex.ui.pick{
+          title       = "Firstmate: Needs You",
+          placeholder = "Filter open items…",
+          items       = items,
+        }
+        if picked == nil then return end
+        for _, c in ipairs(cards) do
+          if tostring(c.id or "item") == picked then card = c; break end
+        end
       end
     end
 
