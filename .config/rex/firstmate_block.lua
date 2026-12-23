@@ -1549,7 +1549,7 @@ local b_quota = rex.block_type{
     end
     blk.cache.refresh = refresh
     blk:after(0.1, refresh)
-    blk:every(300, refresh)
+    blk:every(900, refresh)
   end,
 
   draw = function(blk, frame)
