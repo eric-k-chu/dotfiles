@@ -1,0 +1,11 @@
+{
+  "firstmate-needs-you-guard": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ~/.gemini/config/needs-you-guard.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
