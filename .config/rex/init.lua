@@ -194,6 +194,76 @@ rex.action{
   end,
 }
 
+-- Firstmate Telemetry Modal: 7-day velocity sparkline, repo & model throughput.
+rex.action{
+  name        = "firstmate_telemetry",
+  title       = "Firstmate Telemetry",
+  description = "Inspect 7-day fleet velocity, sparkline, and per-repo merge throughput",
+  keywords    = "firstmate telemetry velocity sparkline metrics",
+  run = function(ctx)
+    local layer, err = rex.session.new_layer{
+      session_id = ctx.session_id,
+      window_id  = ctx.window_id,
+      bounds     = { 0.10, 0.08, 0.80, 0.80 },
+      focus      = true,
+      layout     = rex.layout.block{
+        flavor = "com.firstmate.telemetry",
+        label  = "Telemetry",
+      },
+    }
+    if err ~= nil then error(err, 0) end
+    return layer
+  end,
+}
+
+-- Firstmate Worker Timeline / Log Modal: ANSI-stripped status timeline for a worker.
+rex.action{
+  name        = "firstmate_worker_log",
+  title       = "Firstmate Worker Timeline",
+  description = "Inspect a worker's metadata, links, and recent status timeline",
+  keywords    = "firstmate worker log timeline status",
+  args = {
+    task_id = "string",
+  },
+  run = function(ctx, args)
+    local layer, err = rex.session.new_layer{
+      session_id = ctx.session_id,
+      window_id  = ctx.window_id,
+      bounds     = { 0.10, 0.08, 0.80, 0.80 },
+      focus      = true,
+      layout     = rex.layout.block{
+        flavor  = "com.firstmate.worker_log",
+        label   = tostring(args.task_id or "Worker"),
+        options = { task_id = args.task_id or "" },
+      },
+    }
+    if err ~= nil then error(err, 0) end
+    return layer
+  end,
+}
+
+-- Firstmate Disk & Cache Audit Modal: live breakdown with one-key safe cache prune.
+rex.action{
+  name        = "firstmate_disk_audit",
+  title       = "Firstmate Disk Audit",
+  description = "Inspect disk usage across Gradle, Treehouse, projects, and caches",
+  keywords    = "firstmate disk audit cache prune",
+  run = function(ctx)
+    local layer, err = rex.session.new_layer{
+      session_id = ctx.session_id,
+      window_id  = ctx.window_id,
+      bounds     = { 0.12, 0.10, 0.76, 0.76 },
+      focus      = true,
+      layout     = rex.layout.block{
+        flavor = "com.firstmate.disk_audit",
+        label  = "Disk Audit",
+      },
+    }
+    if err ~= nil then error(err, 0) end
+    return layer
+  end,
+}
+
 -- Firstmate Open File: open a report/diff/eval file in Rex's native Viewer block.
 rex.action{
   name        = "firstmate_open_file",

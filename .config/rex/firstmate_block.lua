@@ -41,6 +41,40 @@ end
 local REX_BIN = find_bin({ "/usr/bin/rex", "/opt/homebrew/bin/rex", "/usr/local/bin/rex" }, "rex")
 local REX_OPEN_BIN = find_bin({ "/usr/bin/rex-open", "/opt/homebrew/bin/rex-open", "/usr/local/bin/rex-open" }, IS_LINUX and "xdg-open" or "open")
 local FM_COCKPIT_BIN = HOME .. "/.local/bin/fm-cockpit"
+local FM_TELEMETRY_BIN = HOME .. "/.local/bin/fm-telemetry"
+local FM_WORKER_LOG_BIN = HOME .. "/.local/bin/fm-worker-log"
+local FM_DISK_AUDIT_BIN = HOME .. "/.local/bin/fm-disk-audit"
+local FM_GALLERY_BIN = HOME .. "/.local/bin/fm-gallery"
+
+local SPARK_BARS = { "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" }
+local function make_sparkline(vals)
+  if type(vals) ~= "table" or #vals == 0 then return "" end
+  local mx = 0
+  for _, v in ipairs(vals) do
+    local n = tonumber(v) or 0
+    if n > mx then mx = n end
+  end
+  if mx == 0 then return string.rep("▁", #vals) end
+  local out = {}
+  for _, v in ipairs(vals) do
+    local n = tonumber(v) or 0
+    local idx = math.max(1, math.min(8, math.floor((n * 7) / mx + 0.5) + 1))
+    table.insert(out, SPARK_BARS[idx])
+  end
+  return table.concat(out)
+end
+
+local function fmt_dur_s(secs)
+  local s = math.floor(tonumber(secs) or 0)
+  if s <= 0 then return "0s" end
+  if s < 60 then return tostring(s) .. "s" end
+  local m = math.floor(s / 60)
+  if m < 60 then return tostring(m) .. "m" end
+  local h = math.floor(m / 60)
+  local rm = m % 60
+  if rm == 0 then return tostring(h) .. "h" end
+  return string.format("%dh%02dm", h, rm)
+end
 
 -- Palette
 local S_TEXT       = rex.tui.style{ fg = "#e6edf3" }
@@ -218,41 +252,76 @@ local function load_fleet_and_needs()
   -- Needs You shows only captain-facing items (backlog captain holds + state/.deck-needs.json),
   -- never raw internal worker-to-Firstmate needs-decision/ask-user status lines.
 
-  local backlog = read_file(DATA_DIR .. "/backlog.md")
-  if backlog then
-    local section = ""
-    for line in backlog:gmatch("[^\r\n]+") do
-      local s = trim(line)
-      if s:match("^##%s+") then
-        section = string.lower(trim(s:sub(4)))
-      else
-        local tid, rest = s:match("^%-%s+%[.% ]%s+`([^`]+)`%s*(.*)$")
-        if tid then
-          if (section == "in flight" or section == "queued" or section == "held") and not seen[tid] then
-            seen[tid] = true
-            table.insert(fleet, {
-              kind = "backlog",
-              id = tid,
-              role = section,
-              model = "-",
-              state = section,
-              pr = "",
-              block_id = "",
-              status = trim(rest),
-            })
-          end
-          local low = string.lower(s)
-          if (section == "held" or low:find("(hold:", 1, true) or low:find("captain hold", 1, true)) and not seen_needs[tid] then
-            seen_needs[tid] = true
-            local url = rest:match("(https://%S+)") or ""
-            url = url:gsub("[%)%.,%]]+$", "")
-            table.insert(needs, {
-              kind = "HOLD",
-              id = tid,
-              summary = trim(rest),
-              block_id = "",
-              url = url,
-            })
+  if snap and type(snap.backlog) == "table" then
+    for _, b in ipairs(snap.backlog) do
+      local tid = tostring(b.id or "")
+      local section = tostring(b.section or "")
+      local rest = tostring(b.rest or "")
+      if tid ~= "" then
+        if (section == "in flight" or section == "queued" or section == "held") and not seen[tid] then
+          seen[tid] = true
+          table.insert(fleet, {
+            kind = "backlog",
+            id = tid,
+            role = section,
+            model = "-",
+            state = section,
+            pr = "",
+            block_id = "",
+            status = rest,
+          })
+        end
+        if b.is_hold == true and not seen_needs[tid] then
+          seen_needs[tid] = true
+          local url = rest:match("(https://%S+)") or ""
+          url = url:gsub("[%)%.,%]]+$", "")
+          table.insert(needs, {
+            kind = "HOLD",
+            id = tid,
+            summary = rest,
+            block_id = "",
+            url = url,
+          })
+        end
+      end
+    end
+  else
+    local backlog = read_file(DATA_DIR .. "/backlog.md")
+    if backlog then
+      local section = ""
+      for line in backlog:gmatch("[^\r\n]+") do
+        local s = trim(line)
+        if s:match("^##%s+") then
+          section = string.lower(trim(s:sub(4)))
+        else
+          local tid, rest = s:match("^%-%s+%[.% ]%s+`([^`]+)`%s*(.*)$")
+          if tid then
+            if (section == "in flight" or section == "queued" or section == "held") and not seen[tid] then
+              seen[tid] = true
+              table.insert(fleet, {
+                kind = "backlog",
+                id = tid,
+                role = section,
+                model = "-",
+                state = section,
+                pr = "",
+                block_id = "",
+                status = trim(rest),
+              })
+            end
+            local low = string.lower(s)
+            if (section == "held" or low:find("(hold:", 1, true) or low:find("captain hold", 1, true)) and not seen_needs[tid] then
+              seen_needs[tid] = true
+              local url = rest:match("(https://%S+)") or ""
+              url = url:gsub("[%)%.,%]]+$", "")
+              table.insert(needs, {
+                kind = "HOLD",
+                id = tid,
+                summary = trim(rest),
+                block_id = "",
+                url = url,
+              })
+            end
           end
         end
       end
@@ -844,6 +913,70 @@ end
 
 local function open_visuals(it)
   if not it or type(it.images) ~= "table" or #it.images == 0 then return nil, "no visuals" end
+  if file_exists(FM_GALLERY_BIN) then
+    local cmd = {
+      FM_GALLERY_BIN,
+      "--id", tostring(it.id or "visual"),
+      "--title", tostring(it.id or "Visuals"),
+      "--summary", tostring(it.summary or ""),
+      "--url", tostring(it.url or ""),
+      "--out-dir", "/tmp/firstmate-visuals",
+    }
+    for i, item in ipairs(it.images) do
+      local lbl, p
+      if type(item) == "table" then
+        lbl = tostring(item.label or ("Image " .. tostring(i)))
+        p = tostring(item.path or "")
+      else
+        p = tostring(item)
+        lbl = p:match("([^/]+)$") or p
+      end
+      if p:sub(1, 2) == "~/" then p = HOME .. p:sub(2) end
+      table.insert(cmd, "--image")
+      table.insert(cmd, lbl)
+      table.insert(cmd, p)
+    end
+    local out_name, gerr = run_capture(cmd)
+    out_name = trim(out_name or "")
+    if not gerr and out_name ~= "" then
+      local srv_py = [[
+import socket, subprocess, sys, time
+port, vdir, rex_bin = 19471, '/tmp/firstmate-visuals', sys.argv[1]
+def up():
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=0.15):
+            return True
+    except OSError:
+        return False
+if not up():
+    srv = r'''
+import http.server, os, subprocess, sys, time
+port, vdir, rex_bin = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+os.chdir(vdir)
+last_hit = [time.monotonic()]
+class H(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        last_hit[0] = time.monotonic()
+        super().do_GET()
+    def log_message(self, *args):
+        pass
+httpd = http.server.ThreadingHTTPServer(('127.0.0.1', port), H)
+httpd.timeout = 5
+while time.monotonic() - last_hit[0] < 300:
+    httpd.handle_request()
+httpd.server_close()
+'''
+    subprocess.Popen([sys.executable, '-c', srv, str(port), vdir, rex_bin],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True, close_fds=True)
+    for _ in range(20):
+        if up(): break
+        time.sleep(0.05)
+]]
+      run_capture({ "python3", "-c", srv_py, REX_BIN })
+      return run_capture({ REX_OPEN_BIN, "http://127.0.0.1:19471/" .. out_name })
+    end
+  end
   local spec = rex.json.encode({
     id = tostring(it.id or "visual"),
     title = tostring(it.id or "Visuals"),
@@ -1518,6 +1651,20 @@ b_fleet.keys["enter"] = function(blk)
   blk:redraw()
 end
 b_fleet.keys["o"] = b_fleet.keys["enter"]
+b_fleet.keys["l"] = function(blk)
+  local it = (blk.cache.fleet or {})[blk.state.cursor or 1]
+  if not it then return end
+  local _, err = run_capture({ REX_BIN, "do", "-b", tostring(blk.id), "firstmate_worker_log", "task_id=" .. tostring(it.id or "") })
+  if err then set_msg(blk, "Log err: " .. tostring(err)) end
+end
+b_fleet.keys["t"] = function(blk)
+  local _, err = run_capture({ REX_BIN, "do", "-b", tostring(blk.id), "firstmate_telemetry" })
+  if err then set_msg(blk, "Telemetry err: " .. tostring(err)) end
+end
+b_fleet.keys["d"] = function(blk)
+  local _, err = run_capture({ REX_BIN, "do", "-b", tostring(blk.id), "firstmate_disk_audit" })
+  if err then set_msg(blk, "Disk err: " .. tostring(err)) end
+end
 b_fleet.keys["r"] = function(blk) if blk.cache.refresh then blk.cache.refresh() end end
 b_fleet.keys["q"] = function(blk) blk:close() end
 
@@ -2143,12 +2290,14 @@ local b_pulse = rex.block_type{
         local m24 = tonumber(p.merged_24h) or 0
         local d24 = tonumber(p.dispatched_24h) or 0
         local m7 = tonumber(p.merged_7d) or 0
-        local d7 = tonumber(p.dispatched_7d) or 0
         local tot = tonumber(p.total_merged) or 0
+        local sp = make_sparkline(p.daily_7d)
+        local det = string.format("24h %dm/%dd · 7d %dm · %d tot", m24, d24, m7, tot)
+        if sp ~= "" then det = sp .. "  " .. det end
         table.insert(items, {
           kind = "velocity",
           id = "Velocity",
-          detail = string.format("24h %dm/%dd · 7d %dm/%dd · %d merged", m24, d24, m7, d7, tot),
+          detail = det,
           url = "",
         })
       end
@@ -2243,17 +2392,30 @@ local b_pulse = rex.block_type{
         frame:print(w - 1, ry, st_t(" "), b_st("│"))
       end
     end
-    draw_footer(frame, w, h, blk.cache.msg, { { "j/k", "move" }, { "Enter", "open" }, { "r", "refresh" } })
+    draw_footer(frame, w, h, blk.cache.msg, { { "j/k", "move" }, { "Enter", "open" }, { "t", "telemetry" }, { "d", "disk" }, { "r", "refresh" } })
   end,
 }
 b_pulse.keys["j"] = function(blk) local n = #(blk.cache.items or {}); if n > 0 then blk.state.cursor = math.min(n, (blk.state.cursor or 1) + 1); blk:redraw() end end
 b_pulse.keys["down"] = b_pulse.keys["j"]
 b_pulse.keys["k"] = function(blk) local n = #(blk.cache.items or {}); if n > 0 then blk.state.cursor = math.max(1, (blk.state.cursor or 1) - 1); blk:redraw() end end
 b_pulse.keys["up"] = b_pulse.keys["k"]
+b_pulse.keys["t"] = function(blk)
+  local _, err = run_capture({ REX_BIN, "do", "-b", tostring(blk.id), "firstmate_telemetry" })
+  if err then set_msg(blk, "Telemetry err: " .. tostring(err)) end
+end
+b_pulse.keys["d"] = function(blk)
+  local _, err = run_capture({ REX_BIN, "do", "-b", tostring(blk.id), "firstmate_disk_audit" })
+  if err then set_msg(blk, "Disk err: " .. tostring(err)) end
+end
 b_pulse.keys["r"] = function(blk) set_msg(blk, "Refreshing Pulse…"); blk:after(0.01, function() if blk.cache.refresh then blk.cache.refresh() end end) end
 b_pulse.keys["enter"] = function(blk)
   local it = (blk.cache.items or {})[blk.state.cursor or 1]
-  if it and it.url and it.url ~= "" then
+  if not it then return end
+  if it.kind == "velocity" then
+    b_pulse.keys["t"](blk)
+    return
+  end
+  if it.url and it.url ~= "" then
     local _, err = open_url(it.url)
     set_msg(blk, err and ("Open failed: " .. tostring(err)) or ("Opened " .. tostring(it.id)))
   end
@@ -2638,3 +2800,287 @@ b_tasks.keys["c"] = function(blk)
 end
 b_tasks.keys["q"] = function(blk) blk:close() end
 b_tasks.methods.refresh = function(blk) if blk.cache.refresh then blk.cache.refresh() end; return { ok = true } end
+
+-- =============================================================================
+-- 9. Floating Blood-Powered Modals (Telemetry, Worker Timeline, Disk Audit)
+-- =============================================================================
+
+local b_telemetry = rex.block_type{
+  name = "com.firstmate.telemetry",
+  title = "Telemetry",
+  description = "7-day fleet velocity sparkline and per-repo merge throughput (fm-telemetry)",
+
+  create = function(blk)
+    blk.state.scroll = 0
+    blk.cache.data = nil
+    blk.cache.daily = nil
+    blk.cache.err = nil
+    local function refresh()
+      local snap = load_cockpit_snapshot()
+      blk.cache.daily = snap and snap.pulse and snap.pulse.daily_7d or nil
+      if not file_exists(FM_TELEMETRY_BIN) then
+        blk.cache.err = "fm-telemetry not installed at " .. FM_TELEMETRY_BIN
+        blk:redraw()
+        return
+      end
+      local out, err = run_capture({ FM_TELEMETRY_BIN, "--days", "7", "--json" })
+      if not out or out == "" then
+        blk.cache.err = err or "empty fm-telemetry output"
+      else
+        local ok, d = pcall(rex.json.decode, out)
+        if ok and type(d) == "table" then
+          blk.cache.data = d
+          blk.cache.err = nil
+        else
+          blk.cache.err = "invalid JSON from fm-telemetry"
+        end
+      end
+      blk:redraw()
+    end
+    blk.cache.refresh = refresh
+    blk:after(0.02, refresh)
+  end,
+
+  draw = function(blk, frame)
+    local w, h = frame.width, frame.height
+    if w < 30 or h < 10 then return end
+    if blk.cache.msg and blk.cache.msg_until and rex.time.monotonic() > blk.cache.msg_until then blk.cache.msg = nil end
+
+    local d = blk.cache.data
+    local badge = d and (tostring(d.merged or 0) .. " merged / 7d") or (blk.cache.err and "ERROR" or "loading")
+    draw_box(frame, 1, 1, w, h - 1, S_BORDER_ACT, "Fleet Telemetry (7d · Blood)", S_ACCENT, badge)
+
+    local inner_w = math.max(12, w - 4)
+    local lines = {}
+    if blk.cache.err then
+      table.insert(lines, { st = S_RED, txt = "Error: " .. tostring(blk.cache.err) })
+    elseif not d then
+      table.insert(lines, { st = S_MUTED, txt = "Running fm-telemetry…" })
+    else
+      local sp = make_sparkline(blk.cache.daily)
+      if sp ~= "" then
+        local nums = {}
+        for _, v in ipairs(blk.cache.daily or {}) do table.insert(nums, tostring(v)) end
+        table.insert(lines, { st = S_ACCENT, txt = "7d Merged Sparkline:  " .. sp .. "   [" .. table.concat(nums, ", ") .. "]" })
+      end
+      table.insert(lines, { st = S_TEXT, txt = string.format("Dispatched: %d (%d ships · %d scouts)   Merged: %d   Blocked: %d   Failed: %d",
+        tonumber(d.dispatched) or 0, tonumber(d.ships) or 0, tonumber(d.scouts) or 0,
+        tonumber(d.merged) or 0, tonumber(d.blocked) or 0, tonumber(d.failed) or 0) })
+      local d2p = d.dispatch_to_pr or {}
+      local p2m = d.pr_to_merge or {}
+      local d2m = d.dispatch_to_merge or {}
+      table.insert(lines, { st = S_MUTED, txt = string.format("Latency p50/p90:  disp→PR %s/%s  ·  PR→merge %s/%s  ·  total %s/%s",
+        fmt_dur_s(d2p.p50_s), fmt_dur_s(d2p.p90_s),
+        fmt_dur_s(p2m.p50_s), fmt_dur_s(p2m.p90_s),
+        fmt_dur_s(d2m.p50_s), fmt_dur_s(d2m.p90_s)) })
+      table.insert(lines, { st = S_MUTED, txt = "" })
+      table.insert(lines, { st = S_BOLD, txt = "By Project (7d)" })
+      for _, p in ipairs(d.projects or {}) do
+        table.insert(lines, { st = S_TEXT, txt = string.format("  %-14s  disp %-4d  merged %-4d  p50 total %s",
+          tostring(p.name or "-"), tonumber(p.dispatched) or 0, tonumber(p.merged) or 0, fmt_dur_s(p.p50_d2m_s)) })
+      end
+      if type(d.models) == "table" and #d.models > 0 then
+        table.insert(lines, { st = S_MUTED, txt = "" })
+        table.insert(lines, { st = S_BOLD, txt = "By Model (7d)" })
+        for _, m in ipairs(d.models) do
+          table.insert(lines, { st = S_TEXT, txt = string.format("  %-22s  disp %-4d  merged %-4d  p50 total %s",
+            tostring(m.name or "-"), tonumber(m.dispatched) or 0, tonumber(m.merged) or 0, fmt_dur_s(m.p50_d2m_s)) })
+        end
+      end
+    end
+
+    local max_rows = math.max(1, h - 3)
+    local sc = math.max(0, math.min(blk.state.scroll or 0, math.max(0, #lines - max_rows)))
+    blk.state.scroll = sc
+    for r = 1, math.min(max_rows, #lines - sc) do
+      local ln = lines[sc + r]
+      frame:print(3, 1 + r, ln.st(trunc(ln.txt, inner_w)))
+    end
+    draw_footer(frame, w, h, blk.cache.msg, { { "j/k", "scroll" }, { "r", "refresh" }, { "Esc/q", "close" } })
+  end,
+}
+b_telemetry.keys["j"] = function(blk) blk.state.scroll = (blk.state.scroll or 0) + 1; blk:redraw() end
+b_telemetry.keys["down"] = b_telemetry.keys["j"]
+b_telemetry.keys["k"] = function(blk) blk.state.scroll = math.max(0, (blk.state.scroll or 0) - 1); blk:redraw() end
+b_telemetry.keys["up"] = b_telemetry.keys["k"]
+b_telemetry.keys["r"] = function(blk) set_msg(blk, "Refreshing…"); blk:after(0.01, function() if blk.cache.refresh then blk.cache.refresh() end end) end
+b_telemetry.keys["esc"] = function(blk) blk:close() end
+b_telemetry.keys["q"] = function(blk) blk:close() end
+
+local b_worker_log = rex.block_type{
+  name = "com.firstmate.worker_log",
+  title = "Worker Timeline",
+  description = "Worker metadata and ANSI-stripped status timeline (fm-worker-log)",
+
+  create = function(blk)
+    blk.state.scroll = 0
+    blk.cache.task_id = (blk.options and blk.options.task_id) or ""
+    blk.cache.data = nil
+    blk.cache.err = nil
+    local function refresh()
+      if blk.cache.task_id == "" then blk.cache.err = "missing task_id"; blk:redraw(); return end
+      if not file_exists(FM_WORKER_LOG_BIN) then blk.cache.err = "fm-worker-log not installed"; blk:redraw(); return end
+      local out, err = run_capture({ FM_WORKER_LOG_BIN, "--home", FM_HOME, blk.cache.task_id })
+      if not out or out == "" then
+        blk.cache.err = err or "empty output"
+      else
+        local ok, d = pcall(rex.json.decode, out)
+        if ok and type(d) == "table" then blk.cache.data = d; blk.cache.err = nil else blk.cache.err = "invalid JSON" end
+      end
+      blk:redraw()
+    end
+    blk.cache.refresh = refresh
+    blk:after(0.02, refresh)
+  end,
+
+  draw = function(blk, frame)
+    local w, h = frame.width, frame.height
+    if w < 30 or h < 10 then return end
+    if blk.cache.msg and blk.cache.msg_until and rex.time.monotonic() > blk.cache.msg_until then blk.cache.msg = nil end
+
+    local d = blk.cache.data
+    local badge = d and (tostring(d.total_events or 0) .. " events") or (blk.cache.err and "ERROR" or "loading")
+    draw_box(frame, 1, 1, w, h - 1, S_BORDER_ACT, "Worker: " .. tostring(blk.cache.task_id), S_ACCENT, badge)
+
+    local inner_w = math.max(12, w - 4)
+    local lines = {}
+    if blk.cache.err then
+      table.insert(lines, { st = S_RED, txt = "Error: " .. tostring(blk.cache.err) })
+    elseif not d then
+      table.insert(lines, { st = S_MUTED, txt = "Loading worker timeline…" })
+    else
+      table.insert(lines, { st = S_TEXT, txt = string.format("Role: %s   Model: %s/%s   Mode: %s",
+        tostring(d.kind or "-"), tostring(d.model or d.harness or "-"), tostring(d.effort or "-"), tostring(d.mode or "-")) })
+      if d.project and d.project ~= "" then table.insert(lines, { st = S_MUTED, txt = "Project:  " .. tostring(d.project) }) end
+      if d.worktree and d.worktree ~= "" then table.insert(lines, { st = S_MUTED, txt = "Worktree: " .. tostring(d.worktree) }) end
+      if d.pr and d.pr ~= "" then table.insert(lines, { st = S_ACCENT, txt = "PR:       " .. tostring(d.pr) }) end
+      if d.linear_url and d.linear_url ~= "" then table.insert(lines, { st = S_ACCENT, txt = "Linear:   " .. tostring(d.linear_url) }) end
+      table.insert(lines, { st = S_MUTED, txt = "" })
+      table.insert(lines, { st = S_BOLD, txt = "Recent Status Timeline" })
+      local evs = d.events or {}
+      if #evs == 0 then
+        table.insert(lines, { st = S_MUTED, txt = "  (no status events recorded yet)" })
+      else
+        for i = #evs, 1, -1 do
+          table.insert(lines, { st = S_TEXT, txt = "  " .. tostring(evs[i]) })
+        end
+      end
+    end
+
+    local max_rows = math.max(1, h - 3)
+    local sc = math.max(0, math.min(blk.state.scroll or 0, math.max(0, #lines - max_rows)))
+    blk.state.scroll = sc
+    for r = 1, math.min(max_rows, #lines - sc) do
+      local ln = lines[sc + r]
+      frame:print(3, 1 + r, ln.st(trunc(ln.txt, inner_w)))
+    end
+    draw_footer(frame, w, h, blk.cache.msg, { { "j/k", "scroll" }, { "o", "open link" }, { "r", "refresh" }, { "Esc/q", "close" } })
+  end,
+}
+b_worker_log.keys["j"] = function(blk) blk.state.scroll = (blk.state.scroll or 0) + 1; blk:redraw() end
+b_worker_log.keys["down"] = b_worker_log.keys["j"]
+b_worker_log.keys["k"] = function(blk) blk.state.scroll = math.max(0, (blk.state.scroll or 0) - 1); blk:redraw() end
+b_worker_log.keys["up"] = b_worker_log.keys["k"]
+b_worker_log.keys["o"] = function(blk)
+  local d = blk.cache.data
+  if not d then return end
+  local u = (d.pr and d.pr ~= "" and d.pr) or (d.linear_url and d.linear_url ~= "" and d.linear_url) or ""
+  if u ~= "" then
+    local _, err = open_url(u)
+    set_msg(blk, err and ("Open failed: " .. tostring(err)) or "Opened link")
+  end
+end
+b_worker_log.keys["r"] = function(blk) set_msg(blk, "Refreshing…"); blk:after(0.01, function() if blk.cache.refresh then blk.cache.refresh() end end) end
+b_worker_log.keys["esc"] = function(blk) blk:close() end
+b_worker_log.keys["q"] = function(blk) blk:close() end
+
+local b_disk_audit = rex.block_type{
+  name = "com.firstmate.disk_audit",
+  title = "Disk Audit",
+  description = "Disk usage breakdown across caches and worktrees (fm-disk-audit)",
+
+  create = function(blk)
+    blk.cache.data = nil
+    blk.cache.err = nil
+    blk.cache.free_gb = disk_free_gb()
+    local function refresh()
+      blk.cache.free_gb = disk_free_gb()
+      if not file_exists(FM_DISK_AUDIT_BIN) then blk.cache.err = "fm-disk-audit not installed"; blk:redraw(); return end
+      local out, err = run_capture({ FM_DISK_AUDIT_BIN, "--user-home", HOME, "--home", FM_HOME })
+      if not out or out == "" then
+        blk.cache.err = err or "empty output"
+      else
+        local ok, d = pcall(rex.json.decode, out)
+        if ok and type(d) == "table" then blk.cache.data = d; blk.cache.err = nil else blk.cache.err = "invalid JSON" end
+      end
+      blk:redraw()
+    end
+    blk.cache.refresh = refresh
+    blk:after(0.02, refresh)
+  end,
+
+  draw = function(blk, frame)
+    local w, h = frame.width, frame.height
+    if w < 30 or h < 10 then return end
+    if blk.cache.msg and blk.cache.msg_until and rex.time.monotonic() > blk.cache.msg_until then blk.cache.msg = nil end
+
+    local d = blk.cache.data
+    local badge = tostring(blk.cache.free_gb or 0) .. "G free"
+    draw_box(frame, 1, 1, w, h - 1, S_BORDER_ACT, "Disk & Cache Breakdown (Blood)", S_ACCENT, badge)
+
+    local inner_w = math.max(12, w - 4)
+    local y = 2
+    if blk.cache.err then
+      frame:print(3, y, S_RED(trunc("Error: " .. tostring(blk.cache.err), inner_w)))
+    elseif not d then
+      frame:print(3, y, S_MUTED("Scanning caches & worktrees…"))
+    else
+      local tot_gb = (tonumber(d.total_mb) or 0) / 1024
+      local pr_gb = (tonumber(d.prunable_mb) or 0) / 1024
+      frame:print(3, y, S_TEXT(trunc(string.format("Tracked total: %.1f GB   ·   Cache/transcripts: %.1f GB   ·   Disk free: %d GB", tot_gb, pr_gb, blk.cache.free_gb or 0), inner_w)))
+      y = y + 2
+      local items = d.items or {}
+      local max_mb = 1
+      for _, it in ipairs(items) do
+        local m = tonumber(it.mb) or 0
+        if m > max_mb then max_mb = m end
+      end
+      local bar_w = math.max(8, math.min(24, inner_w - 38))
+      for _, it in ipairs(items) do
+        if y >= h - 1 then break end
+        local mb = tonumber(it.mb) or 0
+        local filled = math.max(0, math.min(bar_w, math.floor((mb * bar_w) / max_mb + 0.5)))
+        local bar = string.rep("█", filled) .. string.rep("░", bar_w - filled)
+        local sz = mb >= 1024 and string.format("%5.1fG", mb / 1024) or string.format("%5dM", mb)
+        local tag = it.prunable and "cache" or "keep "
+        local st_bar = it.prunable and S_AMBER or S_ACCENT
+        frame:print(3, y,
+          S_TEXT(pad_right(tostring(it.name or ""), 21)),
+          S_TEXT(" "),
+          st_bar(bar),
+          S_TEXT(" "),
+          S_BOLD(sz),
+          S_TEXT(" "),
+          S_MUTED(tag)
+        )
+        y = y + 1
+      end
+    end
+    draw_footer(frame, w, h, blk.cache.msg, { { "p", "prune safe caches" }, { "r", "refresh" }, { "Esc/q", "close" } })
+  end,
+}
+b_disk_audit.keys["p"] = function(blk)
+  set_msg(blk, "Pruning pnpm/npm & stale Gradle build-cache…")
+  blk:after(0.02, function()
+    run_capture({
+      "/bin/sh", "-c",
+      "rm -rf '" .. HOME .. "/.cache/pnpm' '" .. HOME .. "/.npm/_cacache' 2>/dev/null; " ..
+      "find '" .. HOME .. "/.gradle/caches/build-cache-1' -type f -mmin +1440 -delete 2>/dev/null; true"
+    })
+    if blk.cache.refresh then blk.cache.refresh() end
+    set_msg(blk, "Safe caches pruned")
+  end)
+end
+b_disk_audit.keys["r"] = function(blk) set_msg(blk, "Scanning…"); blk:after(0.01, function() if blk.cache.refresh then blk.cache.refresh() end end) end
+b_disk_audit.keys["esc"] = function(blk) blk:close() end
+b_disk_audit.keys["q"] = function(blk) blk:close() end
