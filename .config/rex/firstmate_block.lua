@@ -1115,86 +1115,117 @@ local modal = rex.block_type{
     if not it then
       frame:print(4, 3, S_MUTED("This item was already resolved or cleared."))
     else
-      -- Build flat scrollable content: summary, details, link, visuals, options
-      local rows = {}
+      -- Build top scrollable context rows (summary, details, link, visuals)
+      local body_rows = {}
       for _, ln in ipairs(wrap_multiline(it.summary, inner_w)) do
-        table.insert(rows, { kind = "summary", text = ln })
+        table.insert(body_rows, { kind = "summary", text = ln })
       end
       if it.details and it.details ~= "" then
-        table.insert(rows, { kind = "blank" })
+        table.insert(body_rows, { kind = "blank" })
         for _, ln in ipairs(wrap_multiline(it.details, inner_w)) do
           if ln == "" then
-            table.insert(rows, { kind = "blank" })
+            table.insert(body_rows, { kind = "blank" })
           elseif ln:match("^#+%s+") then
-            table.insert(rows, { kind = "hdr", text = ln:gsub("^#+%s+", "") })
+            table.insert(body_rows, { kind = "hdr", text = ln:gsub("^#+%s+", "") })
           else
-            table.insert(rows, { kind = "body", text = ln })
+            table.insert(body_rows, { kind = "body", text = ln })
           end
         end
       end
       if it.url and it.url ~= "" then
-        table.insert(rows, { kind = "blank" })
-        table.insert(rows, { kind = "link", text = it.url })
+        table.insert(body_rows, { kind = "blank" })
+        table.insert(body_rows, { kind = "link", text = it.url })
       end
       local imgs = (type(it.images) == "table" and #it.images > 0) and it.images or nil
       if imgs then
-        table.insert(rows, { kind = "visuals", text = tostring(#imgs) .. " screenshot(s) — press [v] to view side-by-side" })
+        table.insert(body_rows, { kind = "visuals", text = tostring(#imgs) .. " screenshot(s) — press [v] to view side-by-side" })
       end
+
+      -- Build bottom pinned options/actions rows so choices are never cut off
+      local opt_rows = {}
       local opts = (type(it.options) == "table" and #it.options > 0) and it.options or nil
       if opts then
-        table.insert(rows, { kind = "blank" })
-        table.insert(rows, { kind = "muted", text = "Choose an option (press 1-" .. tostring(#opts) .. " or ↑↓ + Enter):" })
         local sel_idx = math.max(1, math.min(blk.state.choice or 1, #opts))
         blk.state.choice = sel_idx
         for oi, opt in ipairs(opts) do
           local olines = wrap_multiline(tostring(opt or ""), math.max(10, inner_w - 6))
           for li, ln in ipairs(olines) do
-            table.insert(rows, { kind = "opt", oi = oi, li = li, sel = (oi == sel_idx), text = ln })
+            table.insert(opt_rows, { kind = "opt", oi = oi, li = li, sel = (oi == sel_idx), text = ln })
           end
-          table.insert(rows, { kind = "blank" })
         end
       else
-        table.insert(rows, { kind = "blank" })
-        table.insert(rows, { kind = "actions" })
+        table.insert(opt_rows, { kind = "actions" })
       end
 
-      local view_h = math.max(1, h - 4)
-      local max_scroll = math.max(0, #rows - view_h)
+      -- Allocate vertical space: pin options at bottom (up to half the modal), rest for scrollable context
+      local total_inner_h = math.max(3, h - 4)
+      local opt_h = math.min(#opt_rows, math.max(2, math.floor(total_inner_h * 0.45)))
+      local body_h = math.max(1, total_inner_h - opt_h - 1) -- 1 row for divider
+      local max_scroll = math.max(0, #body_rows - body_h)
       blk.state.scroll = math.max(0, math.min(blk.state.scroll or 0, max_scroll))
+
+      -- Draw top scrollable context
       local y = 3
-      for i = blk.state.scroll + 1, math.min(#rows, blk.state.scroll + view_h) do
-        local r = rows[i]
+      for i = blk.state.scroll + 1, math.min(#body_rows, blk.state.scroll + body_h) do
+        local r = body_rows[i]
         if r.kind == "summary" then
           frame:print(4, y, S_BOLD(trunc(r.text, inner_w)))
         elseif r.kind == "hdr" then
           frame:print(4, y, S_ACCENT(trunc(r.text, inner_w)))
         elseif r.kind == "body" then
           frame:print(4, y, S_TEXT(trunc(r.text, inner_w)))
-        elseif r.kind == "muted" then
-          frame:print(4, y, S_MUTED(trunc(r.text, inner_w)))
         elseif r.kind == "link" then
           frame:print(4, y, S_MUTED("Link: "), S_ACCENT(trunc(r.text, math.max(8, inner_w - 6))))
         elseif r.kind == "visuals" then
           frame:print(4, y, S_MUTED("Visuals: "), S_GREEN(trunc(r.text, math.max(8, inner_w - 9))))
-        elseif r.kind == "opt" then
-          if r.sel then frame:print(3, y, S_SEL_BG(string.rep(" ", w - 4))) end
-          local st_txt = r.sel and S_SEL_BG or S_TEXT
-          if r.li == 1 then
-            local badge_st = r.sel and S_BTN_OK or S_KEY
-            frame:print(4, y, badge_st(" " .. tostring(r.oi) .. " "), st_txt(" " .. trunc(r.text, math.max(8, inner_w - 5))))
-          else
-            frame:print(4, y, st_txt("    " .. trunc(r.text, math.max(8, inner_w - 5))))
-          end
-        elseif r.kind == "actions" then
-          local flbl = (it.block_id and it.block_id ~= "") and " [f] Focus worker " or " [f] Focus chat "
-          frame:print(4, y, S_BTN_OK(" [a] Approve & notify "), "  ", S_BTN_ACT(flbl), "  ", S_KEY(" [x] Dismiss "))
         end
         frame:print(w - 1, y, S_TEXT(" "), S_BORDER_WRN("│"))
         y = y + 1
       end
+
+      -- Draw divider with scroll indicator
+      local sep_y = 3 + body_h
+      local left_lbl = opts and (" Options (1-" .. tostring(#opts) .. " or ↑↓ + Enter) ") or " Actions "
+      local right_lbl = ""
       if max_scroll > 0 then
         local pct = math.floor((blk.state.scroll / max_scroll) * 100 + 0.5)
-        frame:print(math.max(4, w - 16), h - 2, S_MUTED("J/K scroll " .. tostring(pct) .. "%"))
+        right_lbl = string.format(" %s %d%% (J/K or d/u to scroll) ", blk.state.scroll < max_scroll and "↓" or "↑", pct)
+      end
+      local dash_n = math.max(0, w - 3 - rex.text.width(left_lbl) - rex.text.width(right_lbl))
+      frame:print(1, sep_y, S_BORDER_WRN("├─"), S_AMBER(left_lbl), S_BORDER_WRN(string.rep("─", dash_n)), S_MUTED(right_lbl), S_BORDER_WRN("┤"))
+
+      -- Draw pinned options (auto-scrolled if there are many wrapped options)
+      local opt_start = 1
+      if #opt_rows > opt_h and opts then
+        local sel_first, sel_last = 1, 1
+        for idx, r in ipairs(opt_rows) do
+          if r.sel then
+            if sel_first == 1 and not opt_rows[1].sel then sel_first = idx end
+            sel_last = idx
+          end
+        end
+        if sel_last > opt_h then
+          opt_start = math.max(1, math.min(sel_last - opt_h + 1, #opt_rows - opt_h + 1))
+        end
+      end
+      local oy = sep_y + 1
+      for i = opt_start, math.min(#opt_rows, opt_start + opt_h - 1) do
+        local r = opt_rows[i]
+        if r.kind == "opt" then
+          if r.sel then frame:print(3, oy, S_SEL_BG(string.rep(" ", w - 4))) end
+          local st_txt = r.sel and S_SEL_BG or S_TEXT
+          if r.li == 1 then
+            local badge_st = r.sel and S_BTN_OK or S_KEY
+            frame:print(4, oy, badge_st(" " .. tostring(r.oi) .. " "), st_txt(" " .. trunc(r.text, math.max(8, inner_w - 5))))
+          else
+            frame:print(4, oy, st_txt("    " .. trunc(r.text, math.max(8, inner_w - 5))))
+          end
+        elseif r.kind == "actions" then
+          local flbl = (it.block_id and it.block_id ~= "") and " [f] Focus worker " or " [f] Focus chat "
+          frame:print(4, oy, S_BTN_OK(" [a] Approve & notify "), "  ", S_BTN_ACT(flbl), "  ", S_KEY(" [x] Dismiss "))
+        end
+        frame:print(w - 1, oy, S_TEXT(" "), S_BORDER_WRN("│"))
+        oy = oy + 1
       end
     end
 
@@ -1252,11 +1283,14 @@ modal.keys["k"] = function(blk)
 end
 modal.keys["up"] = modal.keys["k"]
 modal.keys["J"] = function(blk) blk.state.scroll = (blk.state.scroll or 0) + 2; blk:redraw() end
-modal.keys["pagedown"] = function(blk) blk.state.scroll = (blk.state.scroll or 0) + 6; blk:redraw() end
-modal.keys["ctrl+d"] = modal.keys["pagedown"]
+modal.keys["d"] = function(blk) blk.state.scroll = (blk.state.scroll or 0) + 6; blk:redraw() end
+modal.keys[" "] = modal.keys["d"]
+modal.keys["pagedown"] = modal.keys["d"]
+modal.keys["ctrl+d"] = modal.keys["d"]
 modal.keys["K"] = function(blk) blk.state.scroll = math.max(0, (blk.state.scroll or 0) - 2); blk:redraw() end
-modal.keys["pageup"] = function(blk) blk.state.scroll = math.max(0, (blk.state.scroll or 0) - 6); blk:redraw() end
-modal.keys["ctrl+u"] = modal.keys["pageup"]
+modal.keys["u"] = function(blk) blk.state.scroll = math.max(0, (blk.state.scroll or 0) - 6); blk:redraw() end
+modal.keys["pageup"] = modal.keys["u"]
+modal.keys["ctrl+u"] = modal.keys["u"]
 modal.keys["enter"] = function(blk)
   local it = blk.cache.item
   if not it then blk:close(); return end
