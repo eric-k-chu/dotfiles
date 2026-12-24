@@ -76,52 +76,56 @@ rex.action{
   end,
 }
 
--- Firstmate Cockpit: 3-column Infinitary layout around the focused chat pane:
---   Left:   Fleet (top) + In Review (bottom)
---   Center: Firstmate Chat
---   Right:  Needs You (top) + Quota (bottom)
+-- Firstmate Cockpit: 3-column 25-50-25 layout around the focused chat pane:
+--   Left (25%):   Fleet + In Review + Linear
+--   Center (50%): Firstmate Chat
+--   Right (25%):  Needs You + Pulse + Quota + System
 rex.action{
   name        = "firstmate_cockpit",
   title       = "Firstmate Cockpit",
-  description = "3-column Firstmate layout around center chat (Fleet/In Review left, Needs You/Quota right)",
-  keywords    = "firstmate cockpit layout fleet review needs quota",
+  description = "3-column 25-50-25 Firstmate layout (Fleet/Review/Linear left, Needs You/Pulse/Quota/System right)",
+  keywords    = "firstmate cockpit layout fleet review linear tasks needs pulse quota",
   run = function(ctx, args)
     local chat_blk = ctx.block_id or ""
-    -- Left column: Fleet (top) + In Review (middle) + Pulse (bottom) (20% width)
+    -- Left column (25% width): Fleet + In Review + Linear
     local left, err1 = rex.session.new_split{
       session_id = ctx.session_id,
       anchor_id  = chat_blk ~= "" and chat_blk or nil,
       direction  = "horizontal",
       side       = "before",
-      ratio      = 0.20,
+      ratio      = 0.25,
       focus      = false,
       layout     = rex.layout.vertical(
-        0.26,
+        0.28,
         rex.layout.block{ flavor = "com.firstmate.fleet", label = "Fleet" },
         rex.layout.vertical(
-          0.38,
+          0.44,
           rex.layout.block{ flavor = "com.firstmate.review", label = "In Review" },
-          rex.layout.block{ flavor = "com.firstmate.pulse", label = "Pulse" }
+          rex.layout.block{ flavor = "com.firstmate.tasks", label = "Linear" }
         )
       ),
     }
     if err1 ~= nil then error(err1, 0) end
 
-    -- Right column: Needs You (top) + Quota (middle) + System Health (bottom)
+    -- Right column (25% width: 0.667 of remaining 75% = 50% chat, 25% right): Needs You + Pulse + Quota + System
     local right, err2 = rex.session.new_split{
       session_id = ctx.session_id,
       anchor_id  = chat_blk ~= "" and chat_blk or nil,
       direction  = "horizontal",
       side       = "after",
-      ratio      = 0.75,
+      ratio      = 0.667,
       focus      = false,
       layout     = rex.layout.vertical(
-        0.36,
+        0.38,
         rex.layout.block{ flavor = "com.firstmate.needs", label = "Needs You", options = { chat_block = chat_blk } },
         rex.layout.vertical(
-          0.58,
-          rex.layout.block{ flavor = "com.firstmate.quota", label = "Quota" },
-          rex.layout.block{ flavor = "com.firstmate.health", label = "System" }
+          0.35,
+          rex.layout.block{ flavor = "com.firstmate.pulse", label = "Pulse" },
+          rex.layout.vertical(
+            0.60,
+            rex.layout.block{ flavor = "com.firstmate.quota", label = "Quota" },
+            rex.layout.block{ flavor = "com.firstmate.health", label = "System" }
+          )
         )
       ),
     }

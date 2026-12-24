@@ -222,10 +222,19 @@ local function load_fleet_and_needs()
         local eid = tostring(e.id or "item")
         if not seen_needs[eid] then
           seen_needs[eid] = true
+          local det = nil
+          if type(e.details) == "table" then
+            local parts = {}
+            for _, ln in ipairs(e.details) do table.insert(parts, tostring(ln)) end
+            det = table.concat(parts, "\n")
+          elseif type(e.details) == "string" and e.details ~= "" then
+            det = e.details
+          end
           table.insert(needs, {
             kind = string.upper(tostring(e.kind or "DECISION")),
             id = eid,
             summary = tostring(e.summary or ""),
+            details = det,
             block_id = tostring(e.block_id or ""),
             url = tostring(e.url or ""),
             options = (type(e.options) == "table" and #e.options > 0) and e.options or nil,
@@ -1006,6 +1015,67 @@ local function wrap_lines(s, width)
   return { trunc(s, width) }
 end
 
+local function wrap_multiline(s, width)
+  local out = {}
+  s = tostring(s or "")
+  if s == "" then return out end
+  for raw in (s .. "\n"):gmatch("(.-)\n") do
+    if trim(raw) == "" then
+      table.insert(out, "")
+    else
+      for _, ln in ipairs(wrap_lines(raw, width)) do
+        table.insert(out, ln)
+      end
+    end
+  end
+  return out
+end
+
+local function build_need_detail_lines(it, inner_w)
+  local lines = {}
+  if not it then return lines end
+  if it.summary and it.summary ~= "" then
+    for _, ln in ipairs(wrap_multiline(it.summary, inner_w)) do
+      table.insert(lines, { kind = "summary", text = ln })
+    end
+  end
+  if it.details and it.details ~= "" then
+    table.insert(lines, { kind = "blank", text = "" })
+    for _, ln in ipairs(wrap_multiline(it.details, inner_w)) do
+      if ln == "" then
+        table.insert(lines, { kind = "blank", text = "" })
+      elseif ln:match("^#+%s+") or ln:match("^%-%-%-") then
+        table.insert(lines, { kind = "hdr", text = ln:gsub("^#+%s+", "") })
+      else
+        table.insert(lines, { kind = "body", text = ln })
+      end
+    end
+  end
+  if it.url and it.url ~= "" then
+    table.insert(lines, { kind = "blank", text = "" })
+    table.insert(lines, { kind = "link", text = it.url })
+  end
+  if type(it.images) == "table" and #it.images > 0 then
+    table.insert(lines, { kind = "visuals", text = tostring(#it.images) .. " screenshot(s) — press [v] to view" })
+  end
+  if type(it.options) == "table" and #it.options > 0 then
+    table.insert(lines, { kind = "blank", text = "" })
+    table.insert(lines, { kind = "hdr", text = "Options (press 1-" .. tostring(#it.options) .. " or Enter for modal):" })
+    local opt_w = math.max(8, inner_w - 4)
+    for oi, opt in ipairs(it.options) do
+      local olines = wrap_multiline(tostring(opt or ""), opt_w)
+      for li, ln in ipairs(olines) do
+        table.insert(lines, {
+          kind = li == 1 and "opt_first" or "opt_cont",
+          idx = oi,
+          text = ln,
+        })
+      end
+    end
+  end
+  return lines
+end
+
 local function find_need_by_id(target_id)
   local _, needs = load_fleet_and_needs()
   for _, it in ipairs(needs) do
@@ -1023,6 +1093,7 @@ local modal = rex.block_type{
     blk.cache.item_id = (blk.options and blk.options.item_id) or ""
     blk.cache.chat_block = (blk.options and blk.options.chat_block) or ""
     blk.state.choice = 1
+    blk.state.scroll = 0
     blk.cache.item = find_need_by_id(blk.cache.item_id)
     blk:set_title(blk.cache.item_id ~= "" and ("Decision · " .. blk.cache.item_id) or "Decision")
     blk:redraw()
@@ -1040,70 +1111,90 @@ local modal = rex.block_type{
     draw_box(frame, 1, 1, w, h - 1, S_BORDER_WRN, title, S_AMBER, "Esc to close")
 
     local inner_w = math.max(12, w - 6)
-    local y = 3
 
     if not it then
-      frame:print(4, y, S_MUTED("This item was already resolved or cleared."))
+      frame:print(4, 3, S_MUTED("This item was already resolved or cleared."))
     else
-      -- Full word-wrapped summary
-      for _, ln in ipairs(wrap_lines(it.summary, inner_w)) do
-        if y >= h - 4 then break end
-        frame:print(4, y, S_BOLD(trunc(ln, inner_w)))
-        frame:print(w - 1, y, S_TEXT(" "), S_BORDER_WRN("│"))
-        y = y + 1
+      -- Build flat scrollable content: summary, details, link, visuals, options
+      local rows = {}
+      for _, ln in ipairs(wrap_multiline(it.summary, inner_w)) do
+        table.insert(rows, { kind = "summary", text = ln })
       end
-
-      -- Optional URL
-      if it.url and it.url ~= "" and y < h - 4 then
-        y = y + 1
-        frame:print(4, y, S_MUTED("Link: "), S_ACCENT(trunc(it.url, math.max(8, inner_w - 6))))
-        frame:print(w - 1, y, S_TEXT(" "), S_BORDER_WRN("│"))
-        y = y + 1
+      if it.details and it.details ~= "" then
+        table.insert(rows, { kind = "blank" })
+        for _, ln in ipairs(wrap_multiline(it.details, inner_w)) do
+          if ln == "" then
+            table.insert(rows, { kind = "blank" })
+          elseif ln:match("^#+%s+") then
+            table.insert(rows, { kind = "hdr", text = ln:gsub("^#+%s+", "") })
+          else
+            table.insert(rows, { kind = "body", text = ln })
+          end
+        end
+      end
+      if it.url and it.url ~= "" then
+        table.insert(rows, { kind = "blank" })
+        table.insert(rows, { kind = "link", text = it.url })
       end
       local imgs = (type(it.images) == "table" and #it.images > 0) and it.images or nil
-      if imgs and y < h - 3 then
-        frame:print(4, y, S_MUTED("Visuals: "), S_GREEN(tostring(#imgs) .. " screenshot(s) — press [v] to view side-by-side"))
-        frame:print(w - 1, y, S_TEXT(" "), S_BORDER_WRN("│"))
-        y = y + 1
+      if imgs then
+        table.insert(rows, { kind = "visuals", text = tostring(#imgs) .. " screenshot(s) — press [v] to view side-by-side" })
       end
-
-      -- Options list (word-wrapped with selection highlight)
       local opts = (type(it.options) == "table" and #it.options > 0) and it.options or nil
       if opts then
-        y = y + 1
-        if y < h - 3 then
-          frame:print(4, y, S_MUTED("Choose an option (press 1-" .. tostring(#opts) .. " or ↑↓ + Enter):"))
-          y = y + 1
-        end
+        table.insert(rows, { kind = "blank" })
+        table.insert(rows, { kind = "muted", text = "Choose an option (press 1-" .. tostring(#opts) .. " or ↑↓ + Enter):" })
         local sel_idx = math.max(1, math.min(blk.state.choice or 1, #opts))
         blk.state.choice = sel_idx
         for oi, opt in ipairs(opts) do
-          if y >= h - 2 then break end
-          local sel = (oi == sel_idx)
-          local lines = wrap_lines(tostring(opt or ""), math.max(10, inner_w - 6))
-          for li, ln in ipairs(lines) do
-            if y >= h - 2 then break end
-            if sel then
-              frame:print(3, y, S_SEL_BG(string.rep(" ", w - 4)))
-            end
-            local st_txt = sel and S_SEL_BG or S_TEXT
-            if li == 1 then
-              local badge_st = sel and S_BTN_OK or S_KEY
-              frame:print(4, y, badge_st(" " .. tostring(oi) .. " "), st_txt(" " .. trunc(ln, math.max(8, inner_w - 5))))
-            else
-              frame:print(4, y, st_txt("    " .. trunc(ln, math.max(8, inner_w - 5))))
-            end
-            frame:print(w - 1, y, S_TEXT(" "), S_BORDER_WRN("│"))
-            y = y + 1
+          local olines = wrap_multiline(tostring(opt or ""), math.max(10, inner_w - 6))
+          for li, ln in ipairs(olines) do
+            table.insert(rows, { kind = "opt", oi = oi, li = li, sel = (oi == sel_idx), text = ln })
           end
-          y = y + 1
+          table.insert(rows, { kind = "blank" })
         end
       else
-        y = y + 1
-        if y < h - 2 then
+        table.insert(rows, { kind = "blank" })
+        table.insert(rows, { kind = "actions" })
+      end
+
+      local view_h = math.max(1, h - 4)
+      local max_scroll = math.max(0, #rows - view_h)
+      blk.state.scroll = math.max(0, math.min(blk.state.scroll or 0, max_scroll))
+      local y = 3
+      for i = blk.state.scroll + 1, math.min(#rows, blk.state.scroll + view_h) do
+        local r = rows[i]
+        if r.kind == "summary" then
+          frame:print(4, y, S_BOLD(trunc(r.text, inner_w)))
+        elseif r.kind == "hdr" then
+          frame:print(4, y, S_ACCENT(trunc(r.text, inner_w)))
+        elseif r.kind == "body" then
+          frame:print(4, y, S_TEXT(trunc(r.text, inner_w)))
+        elseif r.kind == "muted" then
+          frame:print(4, y, S_MUTED(trunc(r.text, inner_w)))
+        elseif r.kind == "link" then
+          frame:print(4, y, S_MUTED("Link: "), S_ACCENT(trunc(r.text, math.max(8, inner_w - 6))))
+        elseif r.kind == "visuals" then
+          frame:print(4, y, S_MUTED("Visuals: "), S_GREEN(trunc(r.text, math.max(8, inner_w - 9))))
+        elseif r.kind == "opt" then
+          if r.sel then frame:print(3, y, S_SEL_BG(string.rep(" ", w - 4))) end
+          local st_txt = r.sel and S_SEL_BG or S_TEXT
+          if r.li == 1 then
+            local badge_st = r.sel and S_BTN_OK or S_KEY
+            frame:print(4, y, badge_st(" " .. tostring(r.oi) .. " "), st_txt(" " .. trunc(r.text, math.max(8, inner_w - 5))))
+          else
+            frame:print(4, y, st_txt("    " .. trunc(r.text, math.max(8, inner_w - 5))))
+          end
+        elseif r.kind == "actions" then
           local flbl = (it.block_id and it.block_id ~= "") and " [f] Focus worker " or " [f] Focus chat "
           frame:print(4, y, S_BTN_OK(" [a] Approve & notify "), "  ", S_BTN_ACT(flbl), "  ", S_KEY(" [x] Dismiss "))
         end
+        frame:print(w - 1, y, S_TEXT(" "), S_BORDER_WRN("│"))
+        y = y + 1
+      end
+      if max_scroll > 0 then
+        local pct = math.floor((blk.state.scroll / max_scroll) * 100 + 0.5)
+        frame:print(math.max(4, w - 16), h - 2, S_MUTED("J/K scroll " .. tostring(pct) .. "%"))
       end
     end
 
@@ -1112,10 +1203,10 @@ local modal = rex.block_type{
     local opts = (it and type(it.options) == "table" and #it.options > 0) and it.options or nil
     local has_imgs = (it and type(it.images) == "table" and #it.images > 0)
     local hints = opts
-      and { { "1-" .. tostring(#opts), "pick" }, { "j/k+Enter", "select" } }
-      or { { "a", "approve" } }
+      and { { "1-" .. tostring(#opts), "pick" }, { "j/k", "opt" }, { "J/K", "scroll" } }
+      or { { "a", "approve" }, { "J/K", "scroll" } }
     if has_imgs then table.insert(hints, { "v", "visuals" }) end
-    table.insert(hints, { "o", "open link" })
+    table.insert(hints, { "o", "link" })
     table.insert(hints, { "f", "chat" })
     table.insert(hints, { "x", "dismiss" })
     table.insert(hints, { "Esc", "close" })
@@ -1160,6 +1251,12 @@ modal.keys["k"] = function(blk)
   end
 end
 modal.keys["up"] = modal.keys["k"]
+modal.keys["J"] = function(blk) blk.state.scroll = (blk.state.scroll or 0) + 2; blk:redraw() end
+modal.keys["pagedown"] = function(blk) blk.state.scroll = (blk.state.scroll or 0) + 6; blk:redraw() end
+modal.keys["ctrl+d"] = modal.keys["pagedown"]
+modal.keys["K"] = function(blk) blk.state.scroll = math.max(0, (blk.state.scroll or 0) - 2); blk:redraw() end
+modal.keys["pageup"] = function(blk) blk.state.scroll = math.max(0, (blk.state.scroll or 0) - 6); blk:redraw() end
+modal.keys["ctrl+u"] = modal.keys["pageup"]
 modal.keys["enter"] = function(blk)
   local it = blk.cache.item
   if not it then blk:close(); return end
@@ -1451,6 +1548,7 @@ local b_needs = rex.block_type{
 
   create = function(blk)
     blk.state.cursor = 1
+    blk.state.detail_scroll = 0
     blk.cache.needs = {}
     blk.cache.chat_block = (blk.options and blk.options.chat_block) or ""
     blk:set_title("Needs You")
@@ -1484,8 +1582,10 @@ local b_needs = rex.block_type{
     else
       local cursor = math.max(1, math.min(blk.state.cursor or 1, n))
       blk.state.cursor = cursor
-      local offset = cursor > max_rows and (cursor - max_rows) or 0
-      for r = 1, math.min(max_rows, n - offset) do
+      local show_detail = card_h >= 10
+      local list_rows = show_detail and math.min(n, math.max(1, math.min(4, math.floor((card_h - 4) * 0.30)))) or max_rows
+      local offset = cursor > list_rows and (cursor - list_rows) or 0
+      for r = 1, math.min(list_rows, n - offset) do
         local idx = offset + r
         local it = items[idx]
         local ry = 1 + r
@@ -1501,22 +1601,92 @@ local b_needs = rex.block_type{
         end
         frame:print(w - 1, ry, st_t(" "), b_st("│"))
       end
+
+      if show_detail then
+        local sep_y = 2 + list_rows
+        local sel_it = items[cursor]
+        local dlines = build_need_detail_lines(sel_it, inner_w)
+        local detail_h = math.max(1, (card_h - 1) - sep_y)
+        local max_scroll = math.max(0, #dlines - detail_h)
+        blk.state.detail_scroll = math.max(0, math.min(blk.state.detail_scroll or 0, max_scroll))
+
+        local right_tag = max_scroll > 0 and (" J/K " .. tostring(blk.state.detail_scroll + 1) .. "/" .. tostring(#dlines) .. " ") or ""
+        local left_tag = " Context "
+        local dash_n = math.max(0, w - 2 - rex.text.width(left_tag) - rex.text.width(right_tag) - 1)
+        frame:print(1, sep_y, b_st("├" .. "─"), S_AMBER(left_tag), b_st(string.rep("─", dash_n)), S_MUTED(right_tag), b_st("┤"))
+
+        for r = 1, detail_h do
+          local dl = dlines[blk.state.detail_scroll + r]
+          local ry = sep_y + r
+          if not dl or ry >= card_h then break end
+          if dl.kind == "summary" then
+            frame:print(3, ry, S_BOLD(trunc(dl.text, inner_w)))
+          elseif dl.kind == "hdr" then
+            frame:print(3, ry, S_ACCENT(trunc(dl.text, inner_w)))
+          elseif dl.kind == "body" then
+            frame:print(3, ry, S_TEXT(trunc(dl.text, inner_w)))
+          elseif dl.kind == "link" then
+            frame:print(3, ry, S_MUTED("Link: "), S_ACCENT(trunc(dl.text, math.max(6, inner_w - 6))))
+          elseif dl.kind == "visuals" then
+            frame:print(3, ry, S_GREEN(trunc(dl.text, inner_w)))
+          elseif dl.kind == "opt_first" then
+            frame:print(3, ry, S_KEY(" " .. tostring(dl.idx) .. " "), S_TEXT(" " .. trunc(dl.text, math.max(6, inner_w - 4))))
+          elseif dl.kind == "opt_cont" then
+            frame:print(3, ry, S_TEXT("    " .. trunc(dl.text, math.max(6, inner_w - 4))))
+          end
+          frame:print(w - 1, ry, S_TEXT(" "), b_st("│"))
+        end
+      end
     end
     local sel_item = items[blk.state.cursor or 1]
-    local n_hints = { { "Enter", "modal" } }
+    local has_opts = sel_item and type(sel_item.options) == "table" and #sel_item.options > 0
+    local n_hints = has_opts and { { "1-" .. tostring(#sel_item.options), "pick" }, { "Enter", "modal" } } or { { "Enter", "modal" } }
     if sel_item and type(sel_item.images) == "table" and #sel_item.images > 0 then
       table.insert(n_hints, { "v", "visuals" })
     end
-    table.insert(n_hints, { "a", "ok" })
+    table.insert(n_hints, { "J/K", "scroll" })
     table.insert(n_hints, { "x", "dismiss" })
     table.insert(n_hints, { "o", "link" })
     draw_footer(frame, w, h, blk.cache.msg, n_hints)
   end,
 }
-b_needs.keys["j"] = function(blk) local n = #(blk.cache.needs or {}); if n > 0 then blk.state.cursor = math.min(n, (blk.state.cursor or 1) + 1); blk:redraw() end end
+b_needs.keys["j"] = function(blk)
+  local n = #(blk.cache.needs or {})
+  if n > 0 then
+    blk.state.cursor = math.min(n, (blk.state.cursor or 1) + 1)
+    blk.state.detail_scroll = 0
+    blk:redraw()
+  end
+end
 b_needs.keys["down"] = b_needs.keys["j"]
-b_needs.keys["k"] = function(blk) local n = #(blk.cache.needs or {}); if n > 0 then blk.state.cursor = math.max(1, (blk.state.cursor or 1) - 1); blk:redraw() end end
+b_needs.keys["k"] = function(blk)
+  local n = #(blk.cache.needs or {})
+  if n > 0 then
+    blk.state.cursor = math.max(1, (blk.state.cursor or 1) - 1)
+    blk.state.detail_scroll = 0
+    blk:redraw()
+  end
+end
 b_needs.keys["up"] = b_needs.keys["k"]
+b_needs.keys["J"] = function(blk) blk.state.detail_scroll = (blk.state.detail_scroll or 0) + 2; blk:redraw() end
+b_needs.keys["pagedown"] = function(blk) blk.state.detail_scroll = (blk.state.detail_scroll or 0) + 6; blk:redraw() end
+b_needs.keys["ctrl+d"] = b_needs.keys["pagedown"]
+b_needs.keys["K"] = function(blk) blk.state.detail_scroll = math.max(0, (blk.state.detail_scroll or 0) - 2); blk:redraw() end
+b_needs.keys["pageup"] = function(blk) blk.state.detail_scroll = math.max(0, (blk.state.detail_scroll or 0) - 6); blk:redraw() end
+b_needs.keys["ctrl+u"] = b_needs.keys["pageup"]
+for n = 1, 9 do
+  b_needs.keys[tostring(n)] = function(blk)
+    local it = (blk.cache.needs or {})[blk.state.cursor or 1]
+    if not it or type(it.options) ~= "table" or not it.options[n] then return end
+    local choice = tostring(it.options[n])
+    local note = string.format("[deck-choice] %s: option %d (%s)", tostring(it.id), n, choice)
+    run_capture({ INBOX_SH, "note", "--", note })
+    remove_deck_need(it.id)
+    blk.state.detail_scroll = 0
+    if blk.cache.refresh then blk.cache.refresh() end
+    set_msg(blk, "✓ Picked #" .. tostring(n) .. " for " .. tostring(it.id))
+  end
+end
 b_needs.keys["r"] = function(blk) if blk.cache.refresh then blk.cache.refresh() end end
 b_needs.keys["enter"] = function(blk)
   local it = (blk.cache.needs or {})[blk.state.cursor or 1]
@@ -2215,3 +2385,192 @@ end
 b_pr_inspect.keys["r"] = function(blk) set_msg(blk, "Refreshing…"); blk:after(0.01, function() if blk.cache.refresh then blk.cache.refresh() end end) end
 b_pr_inspect.keys["escape"] = function(blk) blk:close() end
 b_pr_inspect.keys["q"] = function(blk) blk:close() end
+
+-- =============================================================================
+-- Linear Task List Block (com.firstmate.tasks)
+-- Shows active Linear Kotlin tasks (In Progress, In Review, Todo).
+-- =============================================================================
+local LINEAR_FILTERS = { "ALL", "WIP", "REV", "TODO" }
+
+local function load_linear_tasks()
+  local api_key = read_env_var(FM_HOME .. "/.env", "LINEAR_API_KEY")
+  if api_key == "" then return nil, "LINEAR_API_KEY missing in .env" end
+  local query = '{"query":"{ issues(filter: { project: { name: { eq: \\"Kotlin\\" } }, state: { name: { in: [\\"In Progress\\", \\"In Review\\", \\"Todo\\"] } } }, first: 40, orderBy: updatedAt) { nodes { identifier title url priority state { name } assignee { name } } } }"}'
+  local out, err = run_capture({
+    "curl", "-sS", "--max-time", "8", "-X", "POST",
+    "-H", "Authorization: " .. api_key,
+    "-H", "Content-Type: application/json",
+    "--data", query,
+    "https://api.linear.app/graphql",
+  })
+  if not out or out == "" then return nil, err or "empty response" end
+  local ok, data = pcall(rex.json.decode, out)
+  if not ok or type(data) ~= "table" or not data.data or not data.data.issues then
+    return nil, "invalid Linear response"
+  end
+  local nodes = data.data.issues.nodes or {}
+  local order = { ["In Progress"] = 1, ["In Review"] = 2, ["Todo"] = 3 }
+  local tag_map = { ["In Progress"] = "WIP", ["In Review"] = "REV", ["Todo"] = "TODO" }
+  local items = {}
+  for _, n in ipairs(nodes) do
+    local sname = (n.state and n.state.name) or "Todo"
+    table.insert(items, {
+      id = tostring(n.identifier or "?"),
+      title = tostring(n.title or ""),
+      url = tostring(n.url or ""),
+      state = sname,
+      tag = tag_map[sname] or "TASK",
+      rank = order[sname] or 9,
+      prio = tonumber(n.priority) or 4,
+      assignee = (n.assignee and n.assignee.name) or "",
+    })
+  end
+  table.sort(items, function(a, b)
+    if a.rank ~= b.rank then return a.rank < b.rank end
+    local ap = a.prio == 0 and 5 or a.prio
+    local bp = b.prio == 0 and 5 or b.prio
+    if ap ~= bp then return ap < bp end
+    return a.id > b.id
+  end)
+  return items, nil
+end
+
+local function task_badge(tag, sel)
+  if sel then return S_SEL_BG(pad_right(tag, 4)) end
+  if tag == "WIP" then return S_ACCENT(pad_right(tag, 4)) end
+  if tag == "REV" then return S_AMBER(pad_right(tag, 4)) end
+  return S_MUTED(pad_right(tag, 4))
+end
+
+local function filtered_tasks(blk)
+  local all = blk.cache.tasks or {}
+  local f = LINEAR_FILTERS[blk.state.filter_idx or 1] or "ALL"
+  if f == "ALL" then return all, f end
+  local out = {}
+  for _, it in ipairs(all) do
+    if it.tag == f then table.insert(out, it) end
+  end
+  return out, f
+end
+
+local b_tasks = rex.block_type{
+  name = "com.firstmate.tasks",
+  title = "Linear",
+  description = "Active Linear Kotlin tasks (In Progress, In Review, Todo)",
+
+  create = function(blk)
+    blk.state.cursor = 1
+    blk.state.filter_idx = 1
+    blk.cache.tasks = {}
+    blk.cache.err = nil
+    blk.cache.loaded = false
+    blk:set_title("Linear")
+    local function refresh()
+      local items, err = load_linear_tasks()
+      if items then
+        blk.cache.tasks = items
+        blk.cache.err = nil
+      else
+        blk.cache.err = err
+      end
+      blk.cache.loaded = true
+      local wip = 0
+      for _, it in ipairs(blk.cache.tasks or {}) do
+        if it.tag == "WIP" then wip = wip + 1 end
+      end
+      blk:set_title("Linear (" .. tostring(#(blk.cache.tasks or {})) .. ")")
+      blk:redraw()
+    end
+    blk.cache.refresh = refresh
+    blk:after(0.15, refresh)
+    blk:every(60, refresh)
+  end,
+
+  draw = function(blk, frame)
+    local w, h = frame.width, frame.height
+    if w < 18 or h < 6 then return end
+    if blk.cache.msg and blk.cache.msg_until and rex.time.monotonic() > blk.cache.msg_until then blk.cache.msg = nil end
+
+    local all = blk.cache.tasks or {}
+    local wip, rev, todo = 0, 0, 0
+    for _, it in ipairs(all) do
+      if it.tag == "WIP" then wip = wip + 1
+      elseif it.tag == "REV" then rev = rev + 1
+      else todo = todo + 1 end
+    end
+    local items, f = filtered_tasks(blk)
+    local n = #items
+    local inner_w = math.max(8, w - 4)
+    local card_h = math.max(4, h - 1)
+    local hdr_r = blk.cache.loaded
+      and (f ~= "ALL" and (f .. " " .. tostring(n)) or (tostring(wip) .. "w · " .. tostring(todo) .. "t"))
+      or "loading"
+    draw_box(frame, 1, 1, w, card_h, S_BORDER, "Linear · Kotlin", S_ACCENT, hdr_r)
+
+    local max_rows = math.max(1, card_h - 2)
+    if not blk.cache.loaded then
+      frame:print(3, 2, S_MUTED(trunc("Loading Linear tasks…", inner_w)))
+    elseif blk.cache.err and #all == 0 then
+      frame:print(3, 2, S_AMBER(trunc(tostring(blk.cache.err), inner_w)))
+    elseif n == 0 then
+      frame:print(3, 2, S_MUTED(trunc("No " .. f .. " tasks.", inner_w)))
+    else
+      local cursor = math.max(1, math.min(blk.state.cursor or 1, n))
+      blk.state.cursor = cursor
+      local offset = cursor > max_rows and (cursor - max_rows) or 0
+      for r = 1, math.min(max_rows, n - offset) do
+        local idx = offset + r
+        local it = items[idx]
+        local ry = 1 + r
+        local sel = (idx == cursor)
+        local st_t = sel and S_SEL_BG or S_TEXT
+        local st_m = sel and S_SEL_MUTED or S_MUTED
+        if sel then frame:print(2, ry, S_SEL_BG(string.rep(" ", w - 2))) end
+        local id_w = math.min(11, math.max(7, #it.id))
+        local title_w = math.max(0, inner_w - 5 - id_w - 1)
+        if title_w >= 4 then
+          frame:print(3, ry, task_badge(it.tag, sel), st_t(" "), st_m(pad_right(it.id, id_w)), st_t(" "), st_t(trunc(it.title, title_w)))
+        else
+          frame:print(3, ry, task_badge(it.tag, sel), st_t(" "), st_t(trunc(it.id, math.max(4, inner_w - 5))))
+        end
+        frame:print(w - 1, ry, st_t(" "), S_BORDER("│"))
+      end
+    end
+    draw_footer(frame, w, h, blk.cache.msg, { { "Enter", "open" }, { "f", f }, { "c", "copy" }, { "r", "sync" } })
+  end,
+}
+b_tasks.keys["j"] = function(blk)
+  local items = filtered_tasks(blk)
+  if #items > 0 then blk.state.cursor = math.min(#items, (blk.state.cursor or 1) + 1); blk:redraw() end
+end
+b_tasks.keys["down"] = b_tasks.keys["j"]
+b_tasks.keys["k"] = function(blk)
+  local items = filtered_tasks(blk)
+  if #items > 0 then blk.state.cursor = math.max(1, (blk.state.cursor or 1) - 1); blk:redraw() end
+end
+b_tasks.keys["up"] = b_tasks.keys["k"]
+b_tasks.keys["f"] = function(blk)
+  blk.state.filter_idx = ((blk.state.filter_idx or 1) % #LINEAR_FILTERS) + 1
+  blk.state.cursor = 1
+  blk:redraw()
+end
+b_tasks.keys["r"] = function(blk)
+  set_msg(blk, "Syncing Linear…")
+  blk:after(0.01, function() if blk.cache.refresh then blk.cache.refresh() end end)
+end
+b_tasks.keys["enter"] = function(blk)
+  local items = filtered_tasks(blk)
+  local it = items[blk.state.cursor or 1]
+  if it and it.url ~= "" then
+    local _, err = open_url(it.url)
+    set_msg(blk, err and ("Open failed: " .. tostring(err)) or ("Opened " .. it.id))
+  end
+end
+b_tasks.keys["o"] = b_tasks.keys["enter"]
+b_tasks.keys["c"] = function(blk)
+  local items = filtered_tasks(blk)
+  local it = items[blk.state.cursor or 1]
+  if it and it.url ~= "" then blk:copy(it.url); set_msg(blk, "Copied " .. it.id) end
+end
+b_tasks.keys["q"] = function(blk) blk:close() end
+b_tasks.methods.refresh = function(blk) if blk.cache.refresh then blk.cache.refresh() end; return { ok = true } end
