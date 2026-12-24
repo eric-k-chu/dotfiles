@@ -2383,14 +2383,14 @@ b_pr_inspect.keys["q"] = function(blk) blk:close() end
 
 -- =============================================================================
 -- Linear Task List Block (com.firstmate.tasks)
--- Shows active Linear Kotlin tasks (In Progress, In Review, Todo).
+-- Shows Eric's active Linear tasks (In Progress, In Review, Todo).
 -- =============================================================================
 local LINEAR_FILTERS = { "ALL", "WIP", "REV", "TODO" }
 
 local function load_linear_tasks()
   local api_key = read_env_var(FM_HOME .. "/.env", "LINEAR_API_KEY")
   if api_key == "" then return nil, "LINEAR_API_KEY missing in .env" end
-  local query = '{"query":"{ issues(filter: { project: { name: { eq: \\"Kotlin\\" } }, state: { name: { in: [\\"In Progress\\", \\"In Review\\", \\"Todo\\"] } } }, first: 40, orderBy: updatedAt) { nodes { identifier title url priority state { name } assignee { name } } } }"}'
+  local query = '{"query":"{ issues(filter: { assignee: { email: { eq: \\"eric@terros.com\\" } }, state: { name: { in: [\\"In Progress\\", \\"In Review\\", \\"Todo\\"] } } }, first: 40, orderBy: updatedAt) { nodes { identifier title url priority state { name } assignee { name } } } }"}'
   local out, err = run_capture({
     "curl", "-sS", "--max-time", "8", "-X", "POST",
     "-H", "Authorization: " .. api_key,
