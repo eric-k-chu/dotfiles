@@ -1582,10 +1582,8 @@ local b_needs = rex.block_type{
     else
       local cursor = math.max(1, math.min(blk.state.cursor or 1, n))
       blk.state.cursor = cursor
-      local show_detail = card_h >= 10
-      local list_rows = show_detail and math.min(n, math.max(1, math.min(4, math.floor((card_h - 4) * 0.30)))) or max_rows
-      local offset = cursor > list_rows and (cursor - list_rows) or 0
-      for r = 1, math.min(list_rows, n - offset) do
+      local offset = cursor > max_rows and (cursor - max_rows) or 0
+      for r = 1, math.min(max_rows, n - offset) do
         local idx = offset + r
         local it = items[idx]
         local ry = 1 + r
@@ -1601,50 +1599,13 @@ local b_needs = rex.block_type{
         end
         frame:print(w - 1, ry, st_t(" "), b_st("│"))
       end
-
-      if show_detail then
-        local sep_y = 2 + list_rows
-        local sel_it = items[cursor]
-        local dlines = build_need_detail_lines(sel_it, inner_w)
-        local detail_h = math.max(1, (card_h - 1) - sep_y)
-        local max_scroll = math.max(0, #dlines - detail_h)
-        blk.state.detail_scroll = math.max(0, math.min(blk.state.detail_scroll or 0, max_scroll))
-
-        local right_tag = max_scroll > 0 and (" J/K " .. tostring(blk.state.detail_scroll + 1) .. "/" .. tostring(#dlines) .. " ") or ""
-        local left_tag = " Context "
-        local dash_n = math.max(0, w - 2 - rex.text.width(left_tag) - rex.text.width(right_tag) - 1)
-        frame:print(1, sep_y, b_st("├" .. "─"), S_AMBER(left_tag), b_st(string.rep("─", dash_n)), S_MUTED(right_tag), b_st("┤"))
-
-        for r = 1, detail_h do
-          local dl = dlines[blk.state.detail_scroll + r]
-          local ry = sep_y + r
-          if not dl or ry >= card_h then break end
-          if dl.kind == "summary" then
-            frame:print(3, ry, S_BOLD(trunc(dl.text, inner_w)))
-          elseif dl.kind == "hdr" then
-            frame:print(3, ry, S_ACCENT(trunc(dl.text, inner_w)))
-          elseif dl.kind == "body" then
-            frame:print(3, ry, S_TEXT(trunc(dl.text, inner_w)))
-          elseif dl.kind == "link" then
-            frame:print(3, ry, S_MUTED("Link: "), S_ACCENT(trunc(dl.text, math.max(6, inner_w - 6))))
-          elseif dl.kind == "visuals" then
-            frame:print(3, ry, S_GREEN(trunc(dl.text, inner_w)))
-          elseif dl.kind == "opt_first" then
-            frame:print(3, ry, S_KEY(" " .. tostring(dl.idx) .. " "), S_TEXT(" " .. trunc(dl.text, math.max(6, inner_w - 4))))
-          elseif dl.kind == "opt_cont" then
-            frame:print(3, ry, S_TEXT("    " .. trunc(dl.text, math.max(6, inner_w - 4))))
-          end
-          frame:print(w - 1, ry, S_TEXT(" "), b_st("│"))
-        end
-      end
     end
     local sel_item = items[blk.state.cursor or 1]
-    local has_opts = sel_item and type(sel_item.options) == "table" and #sel_item.options > 0
-    local n_hints = has_opts and { { "1-" .. tostring(#sel_item.options), "pick" }, { "Enter", "modal" } } or { { "Enter", "modal" } }
+    local n_hints = { { "Enter", "open" } }
     if sel_item and type(sel_item.images) == "table" and #sel_item.images > 0 then
       table.insert(n_hints, { "v", "visuals" })
     end
-    table.insert(n_hints, { "J/K", "scroll" })
+    table.insert(n_hints, { "a", "ok" })
     table.insert(n_hints, { "x", "dismiss" })
     table.insert(n_hints, { "o", "link" })
     draw_footer(frame, w, h, blk.cache.msg, n_hints)

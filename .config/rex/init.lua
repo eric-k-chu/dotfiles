@@ -116,13 +116,13 @@ rex.action{
       ratio      = 0.667,
       focus      = false,
       layout     = rex.layout.vertical(
-        0.38,
+        0.26,
         rex.layout.block{ flavor = "com.firstmate.needs", label = "Needs You", options = { chat_block = chat_blk } },
         rex.layout.vertical(
-          0.35,
+          0.38,
           rex.layout.block{ flavor = "com.firstmate.pulse", label = "Pulse" },
           rex.layout.vertical(
-            0.60,
+            0.58,
             rex.layout.block{ flavor = "com.firstmate.quota", label = "Quota" },
             rex.layout.block{ flavor = "com.firstmate.health", label = "System" }
           )
