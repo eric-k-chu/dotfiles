@@ -2034,7 +2034,7 @@ local function load_main_ci()
   for _, repo in ipairs(PULSE_REPOS) do
     local short = repo:match("([^/]+)$") or repo
     local out = run_capture({
-      "gh", "run", "list", "-R", repo, "--branch", "main", "--limit", "8",
+      "gh", "run", "list", "-R", repo, "--branch", "main", "--event", "push", "--limit", "8",
       "--json", "status,conclusion,headSha,name,url,updatedAt"
     })
     local picked = nil
