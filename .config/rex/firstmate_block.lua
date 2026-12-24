@@ -40,6 +40,7 @@ end
 
 local REX_BIN = find_bin({ "/usr/bin/rex", "/opt/homebrew/bin/rex", "/usr/local/bin/rex" }, "rex")
 local REX_OPEN_BIN = find_bin({ "/usr/bin/rex-open", "/opt/homebrew/bin/rex-open", "/usr/local/bin/rex-open" }, IS_LINUX and "xdg-open" or "open")
+local FM_COCKPIT_BIN = HOME .. "/.local/bin/fm-cockpit"
 
 -- Palette
 local S_TEXT       = rex.tui.style{ fg = "#e6edf3" }
@@ -122,48 +123,92 @@ local function last_status_line(tid)
   return last
 end
 
+local function load_cockpit_snapshot()
+  if not file_exists(FM_COCKPIT_BIN) then return nil end
+  local out = run_capture({ FM_COCKPIT_BIN, "--home", FM_HOME })
+  if not out or out == "" then return nil end
+  local ok, data = pcall(rex.json.decode, out)
+  if not ok or type(data) ~= "table" then return nil end
+  return data
+end
+
+local function classify_worker_state(parked, status)
+  if parked == "1" or status:find("parked on review", 1, true) then
+    return "parked"
+  elseif status:match("^done") then
+    return "done"
+  elseif status:match("^blocked") then
+    return "blocked"
+  elseif status:match("^needs%-decision") then
+    return "decision"
+  elseif status:match("^paused") then
+    return "paused"
+  end
+  return "live"
+end
+
 local function load_fleet_and_needs()
   local fleet = {}
   local tracked_urls = {}
   local seen = {}
 
-  local ls_out = run_capture({ "/bin/sh", "-c", "ls -1 '" .. STATE_DIR .. "'/*.meta 2>/dev/null" })
-  if ls_out then
-    for mf in ls_out:gmatch("[^\r\n]+") do
-      local tid = mf:match("([^/]+)%.meta$")
-      if tid then
-        local m = parse_meta(mf)
-        if m.pr and m.pr ~= "" then
-          tracked_urls[(m.pr:gsub("/+$", ""))] = true
+  local snap = load_cockpit_snapshot()
+  if snap and type(snap.workers) == "table" then
+    for _, w in ipairs(snap.workers) do
+      local tid = tostring(w.id or "")
+      if tid ~= "" then
+        local pr = tostring(w.pr or "")
+        if pr ~= "" then
+          tracked_urls[(pr:gsub("/+$", ""))] = true
         end
-        local status = last_status_line(tid)
-        local st = "live"
-        if m.parked == "1" or status:find("parked on review", 1, true) then
-          st = "parked"
-        elseif status:match("^done") then
-          st = "done"
-        elseif status:match("^blocked") then
-          st = "blocked"
-        elseif status:match("^needs%-decision") then
-          st = "decision"
-        elseif status:match("^paused") then
-          st = "paused"
-        end
-        local model = m.model or m.harness or "-"
-        if m.effort and m.effort ~= "" then model = model .. "/" .. m.effort end
+        local status = tostring(w.status or "")
+        local st = classify_worker_state(tostring(w.parked or ""), status)
+        local model = (w.model and w.model ~= "") and tostring(w.model)
+          or ((w.harness and w.harness ~= "") and tostring(w.harness) or "-")
+        if w.effort and w.effort ~= "" then model = model .. "/" .. tostring(w.effort) end
         seen[tid] = true
         table.insert(fleet, {
           kind = "worker",
           id = tid,
-          role = m.kind or "ship",
+          role = (w.kind and w.kind ~= "") and tostring(w.kind) or "ship",
           model = model,
           state = st,
-          pr = m.pr or "",
-          block_id = m.rex_block_id or "",
-          window_id = m.rex_window_id or "",
-          session_id = m.rex_session_id or "",
+          pr = pr,
+          block_id = tostring(w.rex_block_id or ""),
+          window_id = tostring(w.rex_window_id or ""),
+          session_id = tostring(w.rex_session_id or ""),
           status = (status:gsub("%[at=%d+%]%s*", "")),
         })
+      end
+    end
+  else
+    local ls_out = run_capture({ "/bin/sh", "-c", "ls -1 '" .. STATE_DIR .. "'/*.meta 2>/dev/null" })
+    if ls_out then
+      for mf in ls_out:gmatch("[^\r\n]+") do
+        local tid = mf:match("([^/]+)%.meta$")
+        if tid then
+          local m = parse_meta(mf)
+          if m.pr and m.pr ~= "" then
+            tracked_urls[(m.pr:gsub("/+$", ""))] = true
+          end
+          local status = last_status_line(tid)
+          local st = classify_worker_state(m.parked or "", status)
+          local model = m.model or m.harness or "-"
+          if m.effort and m.effort ~= "" then model = model .. "/" .. m.effort end
+          seen[tid] = true
+          table.insert(fleet, {
+            kind = "worker",
+            id = tid,
+            role = m.kind or "ship",
+            model = model,
+            state = st,
+            pr = m.pr or "",
+            block_id = m.rex_block_id or "",
+            window_id = m.rex_window_id or "",
+            session_id = m.rex_session_id or "",
+            status = (status:gsub("%[at=%d+%]%s*", "")),
+          })
+        end
       end
     end
   end
@@ -2089,9 +2134,24 @@ local b_pulse = rex.block_type{
     blk.cache.loaded = false
     blk:set_title("Pulse")
     local function refresh()
+      local snap = load_cockpit_snapshot()
       local ci = load_main_ci()
       local sentry = load_sentry_issues()
       local items = {}
+      if snap and type(snap.pulse) == "table" then
+        local p = snap.pulse
+        local m24 = tonumber(p.merged_24h) or 0
+        local d24 = tonumber(p.dispatched_24h) or 0
+        local m7 = tonumber(p.merged_7d) or 0
+        local d7 = tonumber(p.dispatched_7d) or 0
+        local tot = tonumber(p.total_merged) or 0
+        table.insert(items, {
+          kind = "velocity",
+          id = "Velocity",
+          detail = string.format("24h %dm/%dd · 7d %dm/%dd · %d merged", m24, d24, m7, d7, tot),
+          url = "",
+        })
+      end
       for _, r in ipairs(ci) do table.insert(items, r) end
       for _, r in ipairs(sentry) do table.insert(items, r) end
       blk.cache.items = items
@@ -2141,7 +2201,16 @@ local b_pulse = rex.block_type{
         local st_m = sel and S_SEL_MUTED or S_MUTED
         if sel then frame:print(2, ry, S_SEL_BG(string.rep(" ", w - 2))) end
 
-        if it.kind == "ci" then
+        if it.kind == "velocity" then
+          local st_ic = rex.tui.style{ fg = "#58a6ff", bg = bg, bold = true }("⚡")
+          local lbl = pad_right(it.id, 12)
+          local det_w = math.max(0, inner_w - 15)
+          if det_w >= 4 then
+            frame:print(3, ry, st_ic, st_t(" "), rex.tui.style{ fg = "#58a6ff", bg = bg, bold = true }(lbl), st_t(" "), st_t(trunc(it.detail, det_w)))
+          else
+            frame:print(3, ry, st_ic, st_t(" "), st_t(trunc(it.detail, math.max(4, inner_w - 2))))
+          end
+        elseif it.kind == "ci" then
           local st_ic
           if it.state == "PASS" then
             st_ic = rex.tui.style{ fg = "#3fb950", bg = bg, bold = true }("✓")
