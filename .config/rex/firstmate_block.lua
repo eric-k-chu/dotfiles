@@ -386,6 +386,55 @@ local function read_env_var(path, key)
   return ""
 end
 
+local _fw_account_cache = nil
+
+local function load_fireworks_spend()
+  local fw_key = read_env_var(FM_HOME .. "/.env", "FIREWORKS_API_KEY")
+  if fw_key == "" then fw_key = read_env_var(HOME .. "/.env.zsh", "FIREWORKS_API_KEY") end
+  if fw_key == "" then fw_key = read_env_var(HOME .. "/.zshrc", "FIREWORKS_API_KEY") end
+  if fw_key == "" then fw_key = read_env_var(HOME .. "/.bashrc", "FIREWORKS_API_KEY") end
+  if fw_key == "" then return nil end
+
+  local acct = _fw_account_cache
+  if not acct or acct == "" then
+    local out = run_capture({
+      "curl", "-sfS", "--max-time", "8",
+      "-H", "Authorization: Bearer " .. fw_key,
+      "https://api.fireworks.ai/v1/accounts"
+    })
+    if not out or out == "" then return nil end
+    local ok, data = pcall(rex.json.decode, out)
+    if ok and type(data) == "table" and type(data.accounts) == "table" and data.accounts[1] and data.accounts[1].name then
+      acct = tostring(data.accounts[1].name):gsub("^accounts/", "")
+      _fw_account_cache = acct
+    end
+  end
+  if not acct or acct == "" then return nil end
+
+  local start_t = os.date("!%Y-%m-01T00:00:00Z")
+  local end_t = os.date("!%Y-%m-%dT00:00:00Z", os.time() + 86400)
+  local url = "https://api.fireworks.ai/v1/accounts/" .. acct
+    .. "/billing/summary?startTime=" .. start_t .. "&endTime=" .. end_t .. "&granularity=DAILY"
+  local out = run_capture({
+    "curl", "-sfS", "--max-time", "10",
+    "-H", "Authorization: Bearer " .. fw_key,
+    url
+  })
+  if not out or out == "" then return nil end
+  local ok, data = pcall(rex.json.decode, out)
+  if not ok or type(data) ~= "table" then return nil end
+  local total = 0.0
+  for _, item in ipairs(data.lineItems or {}) do
+    local tc = item.totalCost
+    if type(tc) == "table" then
+      local u = tonumber(tc.units) or 0
+      local n = tonumber(tc.nanos) or 0
+      total = total + u + (n / 1e9)
+    end
+  end
+  return { kind = "usd", label = "Fireworks", value = total, limit = 0, extra = "mtd" }
+end
+
 local function load_quota()
   local or_key = read_env_var(FM_HOME .. "/.env", "OPENROUTER_API_KEY")
   if or_key == "" then or_key = read_env_var(HOME .. "/.env.zsh", "OPENROUTER_API_KEY") end
@@ -401,7 +450,7 @@ local function load_quota()
   end
   local out = run_capture({
     "/bin/bash", "-c",
-    env_str .. "; quota-axi --json --provider claude,codex,agy,openrouter 2>/dev/null"
+    env_str .. "; quota-axi --json --provider claude,codex,agy,opencode-go,openrouter 2>/dev/null"
   })
   if not out or out == "" then return nil end
   local ok, data = pcall(rex.json.decode, out)
@@ -420,6 +469,8 @@ local function load_quota()
         lbl = "Claude " .. title_case(plan)
       elseif name == "agy" then
         lbl = "AGY"
+      elseif name == "opencode-go" then
+        lbl = "OC Go"
       elseif name == "openrouter" then
         lbl = "OpenRouter"
       else
@@ -473,6 +524,10 @@ local function load_quota()
         end
       end
     end
+  end
+  local fw_item = load_fireworks_spend()
+  if fw_item then
+    table.insert(items, fw_item)
   end
   return items
 end
@@ -674,7 +729,7 @@ local bt = rex.block_type{
     end
 
     -- 1. Top Quota Card (1-based coordinates: top-left is 1,1; bottom-right is w,h)
-    local qh = 7
+    local qh = 9
     local disk_str = string.format("Disk %.0fG free", blk.cache.disk or 0)
     draw_box(frame, 1, 1, w, qh, S_BORDER, "Quota", S_BOLD, disk_str)
 
@@ -683,7 +738,7 @@ local bt = rex.block_type{
       frame:print(3, 2, S_MUTED(trunc("Loading quota…", w - 4)))
     else
       local bar_w = math.max(4, w - 40)
-      for i = 1, math.min(5, #quota) do
+      for i = 1, math.min(6, #quota) do
         local q = quota[i]
         local row = i + 1
         local lbl = pad_right(q.label or "?", 12)
@@ -1955,7 +2010,7 @@ local b_quota = rex.block_type{
       frame:print(3, 2, S_MUTED(trunc("Loading quota…", inner_w)))
     else
       local show_rst = w >= 24
-      local val_w = 5
+      local val_w = w >= 26 and 6 or 5
       local rst_w = show_rst and 6 or 0
       local lbl_w = math.max(8, inner_w - val_w - rst_w - (show_rst and 2 or 1))
       for i = 1, math.min(card_h - 2, #quota) do
@@ -1973,7 +2028,8 @@ local b_quota = rex.block_type{
             frame:print(3, ry, S_TEXT(lbl), " ", st_pct(pad_left(tostring(pct) .. "%", val_w)))
           end
         elseif q.kind == "usd" then
-          local usd = string.format("$%.0f", q.value or 0)
+          local v = q.value or 0
+          local usd = (v < 100 and val_w >= 6) and string.format("$%.2f", v) or string.format("$%.0f", v)
           if show_rst then
             frame:print(3, ry, S_TEXT(lbl), " ", S_GREEN(pad_left(usd, val_w)), " ", S_MUTED(pad_left(q.extra or "", rst_w)))
           else
