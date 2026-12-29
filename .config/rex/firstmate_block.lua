@@ -441,7 +441,7 @@ local function load_quota()
   if or_key == "" then or_key = read_env_var(HOME .. "/.zshrc", "OPENROUTER_API_KEY") end
   if or_key == "" then or_key = read_env_var(HOME .. "/.bashrc", "OPENROUTER_API_KEY") end
   local env_str = "NVM_BIN=\"$(ls -d '" .. HOME .. "/.nvm/versions/node'/*/bin 2>/dev/null | sort -V | tail -1)\"; "
-    .. "export HOME='" .. HOME .. "' PATH=\"${NVM_BIN:+$NVM_BIN:}/opt/homebrew/bin:/usr/local/bin:" .. HOME .. "/.local/bin:/usr/bin:/bin\""
+    .. "unset QUOTA_AXI_CLAUDE_PROFILES; export HOME='" .. HOME .. "' PATH=\"${NVM_BIN:+$NVM_BIN:}/opt/homebrew/bin:/usr/local/bin:" .. HOME .. "/.local/bin:/usr/bin:/bin\""
   if type(LOCAL.claude_profiles) == "table" and #LOCAL.claude_profiles > 0 then
     env_str = env_str .. " QUOTA_AXI_CLAUDE_PROFILES='" .. table.concat(LOCAL.claude_profiles, ":"):gsub("'", "'\\''") .. "'"
   end
