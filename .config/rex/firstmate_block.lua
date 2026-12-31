@@ -636,6 +636,7 @@ end
 
 local function trunc(s, maxw)
   s = tostring(s or "")
+  s = s:gsub("\\r\\n", " "):gsub("\\n", " "):gsub("\\t", " "):gsub("[\r\n\t]+", " ")
   if maxw <= 1 then return "" end
   return rex.text.truncate(s, maxw, "…")
 end
@@ -1252,6 +1253,7 @@ local function wrap_multiline(s, width)
   local out = {}
   s = tostring(s or "")
   if s == "" then return out end
+  s = s:gsub("\\r\\n", "\n"):gsub("\\n", "\n"):gsub("\\t", "  "):gsub("\r\n", "\n"):gsub("\r", "\n"):gsub("\t", "  ")
   for raw in (s .. "\n"):gmatch("(.-)\n") do
     if trim(raw) == "" then
       table.insert(out, "")
